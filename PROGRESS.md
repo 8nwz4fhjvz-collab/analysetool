@@ -9,3 +9,4 @@ Etappe 1 (Datenfluss): Workflow robust (weiterlaufen mit altem Stand, rot melden
 Etappe 2 (Modelle): Fußball-Marktmischung (Backtest), NFL-Cover/Schlüsselzahlen/Heimvorteil geprüft und unverändert, eSports-Backtest, Skripte in tools/.
 Etappe 3 (Anzeige): Kombi-Rechner (Marge multipliziert sich, Korrelationshinweis), Glücksspiel-Hinweis (Top-Tipps, Rechner, Tracker), Backtest-Beleg bei „Value“.
 Etappe 4 (UI): Touch-Ziele ≥ 40 pt (Test), Kontrast hell auf ≥ 4,5:1 (Text3, Akzent, Ampelfarben).
+Fund im Betrieb: Ein wartender Zeitplan-Lauf checkte den Commit vom Auslösezeitpunkt aus und kollidierte beim Speichern der Daten mit dem Daten-Commit des Vorläufers (Lauf rot, nichts veröffentlicht). Behoben: checkout mit `ref: ${{ github.ref_name }}` (aktueller Branch-Stand), Rebase-Abbruch zwischen den Versuchen.

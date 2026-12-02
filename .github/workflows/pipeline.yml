@@ -21,7 +21,9 @@ jobs:
     timeout-minutes: 40
     outputs: { site: "${{ steps.mark.outputs.site }}" }
     steps:
+      # Ausdrücklich der aktuelle Branch-Stand: wartende Läufe (Zeitplan) tragen sonst den alten Commit vom Auslösezeitpunkt und kollidieren beim Speichern der Daten.
       - uses: actions/checkout@v7
+        with: { ref: "${{ github.ref_name }}" }
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - uses: actions/setup-python@v7
@@ -57,7 +59,7 @@ jobs:
           git config user.name "pipeline-bot"; git config user.email "pipeline-bot@users.noreply.github.com"
           git add data/*.json pipeline/data/*.json
           git diff --cached --quiet || git commit -m "Daten $(TZ=Europe/Berlin date '+%Y-%m-%d %H:%M') MEZ [skip ci]"
-          for i in 1 2 3; do git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break; echo "Push-Versuch $i fehlgeschlagen"; sleep $((i * 5)); [ "$i" = 3 ] && exit 1; done
+          for i in 1 2 3; do git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break; echo "Push-Versuch $i fehlgeschlagen"; git rebase --abort 2>/dev/null || true; sleep $((i * 5)); [ "$i" = 3 ] && exit 1; done
       - name: Seite zusammenstellen (nur App-Dateien und Daten)
         run: |
           mkdir -p _site && cp -r index.html manifest.webmanifest sw.js css js icons data _site/
