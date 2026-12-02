@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Schritt 1: Rohdaten per curl holen. Gueltige neue Datei ersetzt die alte, sonst bleibt die alte (Fallback).
 Schreibt work/fetch_log.json (Quelle, URL, Status, Abrufzeit Europe/Berlin)."""
-import subprocess, json, os, sys, datetime, csv, io
+import subprocess, json, os, sys, datetime, csv, io, time
 from zoneinfo import ZoneInfo
 BER = ZoneInfo('Europe/Berlin')
 ROOT = os.path.dirname(os.path.abspath(__file__)); RAW = ROOT + '/data/raw'; os.makedirs(RAW + '/esp', exist_ok=True); os.makedirs(ROOT + '/work', exist_ok=True)
@@ -10,8 +10,8 @@ def curl(url, out, kind, name, minlen=200):
     tmp = out + '.tmp'
     for attempt in range(3):
         r = subprocess.run(['curl', '-sS', '-L', '--compressed', '-m', '60', '-A', 'Mozilla/5.0 (analysetool-update)', '-o', tmp, '-w', '%{http_code}', url], capture_output=True, text=True)
-        if r.stdout.strip() == '200': break
-        if r.stdout.strip() == '400': break
+        if r.stdout.strip() in ('200', '400', '404', '403'): break   # endgültig; 000/429/5xx/Zeitüberschreitung: Wiederholung mit Wartezeit
+        if attempt < 2: time.sleep(3 * (attempt + 1))
     code = r.stdout.strip(); ok = False; note = ''
     try:
         if code == '200' and os.path.getsize(tmp) >= minlen:

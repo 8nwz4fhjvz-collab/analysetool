@@ -7,7 +7,9 @@ on:
   schedule:
     - cron: "17 */3 * * *"        # alle 3 Stunden (UTC), ungerade Minute gegen Lastspitzen
     - cron: "41 11,13,16,18 * * *" # vor typischen Anstoßzeiten (UTC: 12:41, 14:41, 17:41, 19:41 MEZ; im Sommer eine Stunde später)
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      simulate_failure: { description: "Test: Pipeline-Schritt künstlich scheitern lassen (Seite wird mit altem Datenstand trotzdem veröffentlicht, Lauf bleibt rot)", type: boolean, default: false }
   push:
     branches: [main]
     paths: ["js/**", "css/**", "index.html", "sw.js", "manifest.webmanifest", "icons/**", ".github/workflows/pipeline.yml"]
@@ -17,42 +19,66 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs: { site: "${{ steps.mark.outputs.site }}" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: npm ci
       - name: Unit-Tests (Code)
         run: npm run test:unit
       - name: Rohdaten-Cache (ESPN/football-data ändern sich selten rückwirkend)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: pipeline/data/raw
           key: raw-${{ github.run_id }}
           restore-keys: raw-
+      # Fällt eine Quelle oder ein Schritt aus, bleibt der letzte gute Datenstand im Repository erhalten; die App wird trotzdem
+      # veröffentlicht (Code-Updates gehen nicht verloren) und zeigt ab 9 Std. Datenalter ein Warnbanner. Der Lauf endet am Schluss rot.
       - name: Pipeline (Abruf, Fit, Snapshot, Auto-Daten, Lernschleife)
-        run: bash pipeline/run.sh
+        id: pipe
+        continue-on-error: true
+        run: |
+          if [ "${{ inputs.simulate_failure }}" = "true" ]; then echo "Simulierter Ausfall"; exit 1; fi
+          bash pipeline/run.sh
       - name: Datenprüfung
+        id: check
+        if: steps.pipe.outcome == 'success'
+        continue-on-error: true
         run: node tools/check_data.mjs
+      - name: Letzten guten Datenstand behalten (Pipeline oder Prüfung fehlgeschlagen)
+        if: steps.pipe.outcome != 'success' || steps.check.outcome != 'success'
+        run: git checkout -- data pipeline/data
       - name: Stand im Repository speichern
+        if: steps.pipe.outcome == 'success' && steps.check.outcome == 'success'
         run: |
           git config user.name "pipeline-bot"; git config user.email "pipeline-bot@users.noreply.github.com"
           git add data/*.json pipeline/data/*.json
           git diff --cached --quiet || git commit -m "Daten $(TZ=Europe/Berlin date '+%Y-%m-%d %H:%M') MEZ [skip ci]"
-          git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"
+          for i in 1 2 3; do git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break; echo "Push-Versuch $i fehlgeschlagen"; sleep $((i * 5)); [ "$i" = 3 ] && exit 1; done
       - name: Seite zusammenstellen (nur App-Dateien und Daten)
         run: |
           mkdir -p _site && cp -r index.html manifest.webmanifest sw.js css js icons data _site/
           touch _site/.nojekyll
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - id: upload
+        uses: actions/upload-pages-artifact@v5
         with: { path: _site }
+      - name: Veröffentlichung vorgemerkt
+        run: echo "site=true" >> "$GITHUB_OUTPUT"
+        id: mark
+      - name: Ausfall melden (Lauf rot, GitHub benachrichtigt per E-Mail)
+        if: steps.pipe.outcome != 'success' || steps.check.outcome != 'success'
+        run: |
+          echo "::error::Daten-Pipeline oder Datenprüfung fehlgeschlagen – App mit altem Datenstand veröffentlicht. Siehe Schritte oben."
+          exit 1
   deploy:
     needs: build
+    if: ${{ !cancelled() && needs.build.outputs.site == 'true' }}
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: "${{ steps.deployment.outputs.page_url }}" }
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

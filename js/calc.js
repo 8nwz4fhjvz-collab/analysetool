@@ -338,3 +338,22 @@ export function buildCandidates(rows, ctx) {
   }
   return out;
 }
+
+
+/* ============================ Datenalter (Warnbanner) ============================ */
+/** Alter der Pipeline-Daten: jüngster Zeitstempel aus snapshot/auto. level 0 = frisch (< warnH), 1 = veraltet, 2 = stark veraltet (≥ badH). null ohne gültigen Zeitstempel. */
+export function staleInfo(nowMs, isos, warnH = 9, badH = 24) {
+  const ts = (isos || []).map((x) => Date.parse(x)).filter((x) => isFinite(x)); if (!ts.length) return null;
+  const h = Math.max(0, (nowMs - Math.max(...ts)) / 3600e3); return { h, level: h >= badH ? 2 : h >= warnH ? 1 : 0 };
+}
+export function ageText(h) { return h < 1 ? "unter 1 Std." : h < 48 ? Math.floor(h) + " Std." : Math.floor(h / 24) + " Tage"; }
+
+/* ============================ Kombi-Rechner ============================ */
+/** legs: [{o: Dezimalquote, p?: eigene Wahrscheinlichkeit 0–1}]; margin: Buchmacher-Marge je Einzelwette (z. B. 0.05).
+ *  Kombi-Quote = Produkt; Marge multipliziert sich ((1+m)^n − 1, gleiche Marge je Bein angenommen); Eigen-Wahrscheinlichkeit nur bei vollständigen Angaben und unter Unabhängigkeit. */
+export function comboCalc(legs, margin = 0.05, stake = 10) {
+  const ok = (legs || []).filter((l) => l && isFinite(l.o) && l.o > 1); if (!ok.length) return null;
+  const odds = ok.reduce((a, l) => a * l.o, 1), n = ok.length, m = Math.pow(1 + margin, n) - 1; const all = ok.every((l) => isFinite(l.p) && l.p > 0 && l.p < 1);
+  const pOwn = all ? ok.reduce((a, l) => a * l.p, 1) : null; const ev = pOwn === null ? null : pOwn * odds - 1;
+  return { n, odds, pImpl: 1 / odds, margin: m, marginSingle: margin, pOwn, ev, win: stake * (odds - 1), stake, warnMargin: m > 0.15, warnN: n >= 4 };
+}

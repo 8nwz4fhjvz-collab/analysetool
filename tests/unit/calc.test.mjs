@@ -165,3 +165,18 @@ test("Fußball: Mischung Modell/Markt – Log-Loss-Kurve, Bootstrap deterministi
   const bl = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).filter((r) => r.g.sp === "fb" && r.g.odds); const pure = M.createModel(S).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); const pm = new Map(pure.map((r) => [key(r), r]));
   assert.ok(bl.length >= 3); for (const r of bl) { const m = M.devigProp(r.g.odds); const p0 = pm.get(key(r)).o; assert.equal(r.blend, 0.1); for (let i = 0; i < 3; i++) near(r.o[i], 0.1 * p0[i] + 0.9 * m[i], 1e-9); near(r.praw[0], p0[0], 1e-9, "roh bleibt für das Log"); assert.ok(Math.abs(r.edge) < 0.12, "Edge nach Mischung klein " + r.edge); assert.ok(r.edge <= pm.get(key(r)).edge + 1e-9, "Mischung kann die beste Edge nur senken (konvex)"); }
 });
+
+test("Datenalter: staleInfo – frisch, veraltet, stark veraltet, ungültige Zeitstempel, jüngster gewinnt", () => {
+  const now = Date.parse("2026-12-02T18:00:00+01:00");
+  assert.equal(C.staleInfo(now, ["2026-12-02T16:00:00+01:00"]).level, 0); assert.equal(C.staleInfo(now, ["2026-12-02T08:00:00+01:00"]).level, 1);
+  assert.equal(C.staleInfo(now, ["2026-12-01T08:00:00+01:00"]).level, 2); assert.equal(C.staleInfo(now, ["kaputt", undefined]), null); assert.equal(C.staleInfo(now, []), null);
+  assert.equal(C.staleInfo(now, ["2026-11-01T00:00:00Z", "2026-12-02T16:30:00+01:00"]).level, 0, "jüngster Zeitstempel zählt");
+  assert.equal(C.staleInfo(now, ["2026-12-03T00:00:00Z"]).h, 0, "Zukunft = 0"); assert.equal(C.ageText(0.4), "unter 1 Std."); assert.equal(C.ageText(12.7), "12 Std."); assert.equal(C.ageText(72), "3 Tage");
+});
+
+test("Kombi-Rechner: Quote = Produkt, Marge multipliziert sich, Eigen-Wahrscheinlichkeit nur bei vollständigen Angaben, Warnungen", () => {
+  const r = C.comboCalc([{ o: 1.8 }, { o: 2 }, { o: 1.5 }], 0.05, 10); near(r.odds, 5.4, 1e-12); near(r.pImpl, 1 / 5.4, 1e-12); near(r.margin, 1.05 ** 3 - 1, 1e-12); assert.equal(r.pOwn, null); assert.equal(r.ev, null); near(r.win, 44, 1e-9); assert.equal(r.warnN, false); assert.equal(r.warnMargin, true);
+  const q = C.comboCalc([{ o: 2, p: 0.55 }, { o: 2, p: 0.55 }], 0.05); near(q.pOwn, 0.3025, 1e-12); near(q.ev, 0.3025 * 4 - 1, 1e-12);
+  assert.equal(C.comboCalc([{ o: 2, p: 0.55 }, { o: 2 }]).pOwn, null, "unvollständig"); assert.equal(C.comboCalc([{ o: 1 }, { o: NaN }]), null, "ungültige Quoten"); assert.equal(C.comboCalc([]), null);
+  assert.equal(C.comboCalc([{ o: 2 }, { o: 2 }, { o: 2 }, { o: 2 }]).warnN, true);
+});

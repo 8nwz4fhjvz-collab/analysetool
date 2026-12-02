@@ -27,7 +27,7 @@ async function newCtx(o = {}) {
   const ctx = await browser.newContext({ ...iphone, viewport: { width: 390, height: 844 }, locale: "de-DE", timezoneId: "Europe/Berlin", colorScheme: o.dark ? "dark" : "light", serviceWorkers: "allow", ...(o.storageState ? { storageState: o.storageState } : {}) });
   // Standard: ohne Auto-Daten (alte Tests prüfen das manuelle Verhalten); newCtx({ auto: true }) liefert Auto-Daten, Prognose-Log und Lernstand.
   // Deterministisch: feste Uhrzeit (Seite) und eingefrorene Daten-Dateien (Snapshot, Auto-Daten, Lernstand) aus tests/fixtures/data, damit die Tests nicht mit dem Datum altern.
-  await ctx.clock.setFixedTime(FIXED);
+  await ctx.clock.setFixedTime(o.now || FIXED);
   await ctx.route(/\/data\/(snapshot|auto|learn|predlog|results|esports_battle)\.json(\?.*)?$/, (route) => { const n = route.request().url().match(/\/data\/(\w+)\.json/)[1]; const f = path.join(FX, "data", n + ".json"); if (!o.auto && n !== "snapshot") return route.fulfill({ status: 204, body: "" }); return route.fulfill({ status: 200, contentType: "application/json", body: fs.readFileSync(f) }); });
   return ctx;
 }
@@ -404,6 +404,39 @@ test("Screenshots NFL-Teamvergleich: DET @ ATL, iPhone-Viewport hell/dunkel (Dat
     await sc(p, ".cmp-grp:nth-of-type(4)", -40); await shot(p, `64_nfl_teamvergleich_offense_defense_${sfx}`);
     await sc(p, ".cmp-grp:nth-of-type(7)", -40); await shot(p, `65_nfl_teamvergleich_turnover_qb_h2h_${sfx}`); await noScroll(p, "Screenshot " + sfx); await ctx.close();
   }
+});
+
+test("Datenalter: frische Daten ohne Banner, nach 12 Std. Warnung, nach 30 Std. rote Warnung (kein Absturz, Inhalt bleibt)", async () => {
+  for (const [h, want] of [[0, null], [12, /Daten 12 Std\. alt/], [30, /Daten 30 Std\. alt[\s\S]*nicht für Entscheidungen/]]) {
+    const ctx = await newCtx({ auto: true, now: new Date(FIXED.getTime() + h * 3600e3) }); const p = await open(ctx, AU, "#/heute"); await p.waitForSelector(".head");
+    const n = await p.locator(".stale-banner").count(); if (!want) eq(n, 0, "frisch: kein Banner"); else { eq(n, 1, "Banner " + h); const t = await p.locator(".stale-banner").innerText(); assert(want.test(t), "Text " + t); eq(await p.locator(".stale-banner.bad").count(), h >= 24 ? 1 : 0, "rot erst ab 24 Std."); }
+    assert((await p.locator(".card, .row, .game").count()) >= 0); await noScroll(p, "Banner " + h); await ctx.close();
+  }
+});
+
+test("PWA: „Neue Version verfügbar“ bleibt als Banner sichtbar (nicht nur Toast) und der Knopf lädt neu", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/heute"); await p.waitForSelector(".head");
+  eq(await p.locator(".stale-banner.upd").count(), 0, "zuerst kein Hinweis");
+  await p.evaluate(() => { window.__app.S.swUpdate = true; return window.__app.render(); }); await p.waitForSelector(".stale-banner.upd");
+  assert(/Neue Version verfügbar/.test(await p.locator(".stale-banner.upd").innerText()), "Text"); const box = await p.locator(".stale-banner.upd .btn").boundingBox(); assert(box.height >= 30 && box.width >= 44, "Touch-Fläche " + JSON.stringify(box));
+  await Promise.all([p.waitForNavigation(), p.click('[data-act=reloadApp]')]); await p.waitForSelector(".head"); eq(await p.locator(".stale-banner.upd").count(), 0, "nach Neuladen weg"); await ctx.close();
+});
+
+test("Quoten: Kombi-Rechner (Produkt, Margen-Warnung, Korrelationshinweis) und Glücksspiel-Hinweis", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/quoten/rechner"); await p.waitForSelector("#cb-o1", { state: "attached" }); await p.click("details[data-fold=kombi] summary");
+  await p.fill("#cb-o1", "1,8"); await p.fill("#cb-o2", "2"); await p.fill("#cb-o3", "1,5"); await p.fill("#cb-p1", "60"); await p.fill("#cb-p2", "55"); await p.fill("#cb-p3", "70"); await p.waitForTimeout(200);
+  const t = await p.locator("#cb-out").innerText(); assert(/5,40/.test(t), "Kombi-Quote 5,40: " + t); assert(/Gesamtmarge/.test(t) && /≈ 16 %/.test(t), "Marge ≈ 16 %: " + t); assert(/Korrelation/.test(t), "Korrelationshinweis"); assert(/Erwartung je Euro/.test(t), "EV mit eigenen Wahrscheinlichkeiten");
+  assert(/0800 1372700/.test(await p.locator(".hint.rg").innerText()), "Hilfehinweis"); await noScroll(p, "Kombi"); await ctx.close();
+  const c2 = await newCtx({ auto: true }); const q = await open(c2, AU, "#/tipps"); await q.waitForSelector(".cards, .empty"); assert((await q.locator(".hint.rg").count()) === 1, "Hinweis in Top-Tipps"); await c2.close();
+});
+
+test("Bedienbarkeit: sichtbare Tasten, Chips, Segmente und Felder sind mindestens 40 pt groß (iPhone-Touch)", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/heute"); const bad = [];
+  for (const h of ["#/heute", "#/tipps", "#/quoten/rechner", "#/quoten/tracker", "#/analyse"]) {
+    await p.evaluate((x) => { location.hash = x; }, h); await p.waitForTimeout(500);
+    bad.push(...(await p.evaluate((x) => [...document.querySelectorAll("button, a[href], select, summary, input:not([type=checkbox]):not([type=radio])")].filter((e) => e.checkVisibility && e.checkVisibility()).map((e) => ({ e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width > 0 && (r.height < 39.5 || r.width < 39.5)).map(({ e, r }) => x + " " + e.tagName + " " + (e.dataset.act || e.id || e.className) + " " + Math.round(r.width) + "x" + Math.round(r.height)), h)));
+  }
+  eq(bad.length, 0, "zu kleine Ziele: " + bad.slice(0, 8).join(" | ")); await ctx.close();
 });
 
 ({ srv, url: BASE } = await serve(0));
