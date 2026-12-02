@@ -1,0 +1,58 @@
+# AKTIVER Workflow (kein .example): gilt erst, sobald das Repository auf GitHub liegt und Pages auf "GitHub Actions" steht (siehe README, Abschnitt Hosting).
+# Läuft alle 3 Stunden plus kurz vor typischen Anstoßzeiten, baut die komplette Daten-Pipeline, prüft sie, speichert den Stand im Repository
+# (Prognose-Log, Stadion-Cache, eSports-Verlauf müssen zwischen den Läufen erhalten bleiben) und veröffentlicht die App samt Daten auf GitHub Pages.
+# Hinweis: GitHub startet geplante Läufe oft einige Minuten bis über eine Stunde später und kann sie bei hoher Last auslassen.
+name: Pipeline und Pages
+on:
+  schedule:
+    - cron: "17 */3 * * *"        # alle 3 Stunden (UTC), ungerade Minute gegen Lastspitzen
+    - cron: "41 11,13,16,18 * * *" # vor typischen Anstoßzeiten (UTC: 12:41, 14:41, 17:41, 19:41 MEZ; im Sommer eine Stunde später)
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: ["js/**", "css/**", "index.html", "sw.js", "manifest.webmanifest", "icons/**", ".github/workflows/pipeline.yml"]
+permissions: { contents: write, pages: write, id-token: write }
+concurrency: { group: pipeline, cancel-in-progress: false }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: npm ci
+      - name: Unit-Tests (Code)
+        run: npm run test:unit
+      - name: Rohdaten-Cache (ESPN/football-data ändern sich selten rückwirkend)
+        uses: actions/cache@v4
+        with:
+          path: pipeline/data/raw
+          key: raw-${{ github.run_id }}
+          restore-keys: raw-
+      - name: Pipeline (Abruf, Fit, Snapshot, Auto-Daten, Lernschleife)
+        run: bash pipeline/run.sh
+      - name: Datenprüfung
+        run: node tools/check_data.mjs
+      - name: Stand im Repository speichern
+        run: |
+          git config user.name "pipeline-bot"; git config user.email "pipeline-bot@users.noreply.github.com"
+          git add data/*.json pipeline/data/*.json
+          git diff --cached --quiet || git commit -m "Daten $(TZ=Europe/Berlin date '+%Y-%m-%d %H:%M') MEZ [skip ci]"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"
+      - name: Seite zusammenstellen (nur App-Dateien und Daten)
+        run: |
+          mkdir -p _site && cp -r index.html manifest.webmanifest sw.js css js icons data _site/
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _site }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.deployment.outputs.page_url }}" }
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

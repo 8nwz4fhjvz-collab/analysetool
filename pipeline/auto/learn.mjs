@@ -1,0 +1,77 @@
+// Lernschleife ohne Nutzereingabe: protokolliert jede Prognose vor Anstoß (data/predlog.json), gleicht sie mit data/results.json ab
+// (Verlängerung/Elfmeterschießen = Remis nach 90 Minuten), kalibriert (β, Marktanteil), lernt Faktorgewichte online (Poisson-MLE mit Ridge-Prior,
+// Hold-out-Prüfung), führt Paper-Trading (Standardeinsatz) und rechnet einen Walk-forward-ROI-/Closing-Line-Backtest aus den football-data-CSVs.
+// Schreibt data/predlog.json und data/learn.json. Veröffentlicht nichts.
+import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url";
+import * as M from "../../js/model.js"; import * as C from "../../js/calc.js"; import * as A from "../../js/auto.js"; import * as LV from "../../js/live.js";
+const here = path.dirname(fileURLToPath(import.meta.url)); const PIPE = path.resolve(here, ".."); const ROOT = path.resolve(PIPE, ".."); const RAW = PIPE + "/data/raw"; const DATA = ROOT + "/data";
+const rj = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { return d; } }; const wj = (f, o) => fs.writeFileSync(f, JSON.stringify(o));
+const NOW = new Date(); const TODAY = LV.berlinToday(NOW); const log = (...a) => console.log(...a);
+const snap = rj(DATA + "/snapshot.json", null), auto = rj(DATA + "/auto.json", null); if (!snap || !auto) throw new Error("data/snapshot.json und data/auto.json nötig");
+const results = (rj(DATA + "/results.json", {}).results) || []; const prevLearn = rj(DATA + "/learn.json", {}); let preds = rj(DATA + "/predlog.json", {}).preds || [];
+
+/* ---------- 4) Walk-forward-ROI-/CLV-Backtest aus football-data (Eröffnungs- und Schlusskurse) ---------- */
+let bt = prevLearn.backtest && prevLearn.backtest.date === TODAY ? prevLearn.backtest : null;
+if (!bt) {
+  const files = fs.existsSync(RAW) ? fs.readdirSync(RAW).filter((f) => /^fd(bt)?_[A-Z0-9]+_\d{4}\.csv$/.test(f)) : []; const byLg = {};
+  const col = (r, ks) => { const o = ks.map((k) => +r[k]); return o.every((x) => x > 1) ? o : null; };
+  for (const f of files) {
+    const lg = f.match(/_([A-Z0-9]+)_/)[1]; const rowsCsv = LV.parseCsv(fs.readFileSync(RAW + "/" + f, "utf8"));
+    for (const r of rowsCsv) { if (r.FTHG === undefined || r.FTHG === "") continue; const dm = String(r.Date || "").split("/").map(Number); if (dm.length < 3) continue; const day = Date.UTC(dm[2] < 100 ? 2000 + dm[2] : dm[2], dm[1] - 1, dm[0]) / 864e5;
+      const open = col(r, ["PSH", "PSD", "PSA"]) || col(r, ["AvgH", "AvgD", "AvgA"]) || col(r, ["B365H", "B365D", "B365A"]); const close = col(r, ["PSCH", "PSCD", "PSCA"]) || col(r, ["AvgCH", "AvgCD", "AvgCA"]) || col(r, ["B365CH", "B365CD", "B365CA"]);
+      (byLg[lg] = byLg[lg] || []).push({ day, h: r.HomeTeam, a: r.AwayTeam, hg: +r.FTHG, ag: +r.FTAG, odds: open || [], close, bk: col(r, ["PSH", "PSD", "PSA"]) ? "PS" : col(r, ["AvgH", "AvgD", "AvgA"]) ? "Avg" : "B365" }); }
+  }
+  const per = {}; const all = []; const t0 = Date.now();
+  for (const [lg, ms0] of Object.entries(byLg)) {
+    const ms = ms0.sort((a, b) => a.day - b.day); if (ms.length < 200) continue; const idx = new Map(ms.map((m) => [m.day + "|" + m.h + "|" + m.a, m]));
+    const btr = M.backtest(ms, 300, 6, Math.max(60, Math.round(ms.length * 0.35)), 9);
+    for (const r of btr) { const m = idx.get(r.day + "|" + r.h + "|" + r.a); r.close = m && m.close; r.lg = lg; all.push(r); }
+    per[lg] = btr.length;
+  }
+  const rule = (r) => C.pickBet(r.p, r.odds, { lo: 0.03, hi: 0.15, stake: 1 });
+  const evalSet = (rs) => {
+    const bets = []; for (const r of rs) { if (!r.odds) continue; const b = rule(r); if (!b) continue; const cl = r.close ? r.close[b.i] : null; bets.push({ pf: r.o === b.i ? b.odds - 1 : -1, od: b.odds, clv: cl ? b.odds / cl - 1 : null, lg: r.lg }); }
+    const n = bets.length; const roi = n ? bets.reduce((a, b) => a + b.pf, 0) / n : 0; const cl = bets.filter((b) => b.clv !== null); const ci = n >= 30 ? M.boot(bets.map((b) => b.pf), 800, 4) : null;
+    return { n, roi, ci, hit: n ? bets.filter((b) => b.pf > 0).length / n : 0, clv: cl.length ? cl.reduce((a, b) => a + b.clv, 0) / cl.length : null, nClv: cl.length, clvPos: cl.length ? cl.filter((b) => b.clv > 0).length / cl.length : null };
+  };
+  const withMk = all.filter((r) => r.odds && r.close); const ll = (p, o) => -Math.log(Math.max(1e-9, p[o]));
+  const llModel = withMk.length ? withMk.reduce((s, r) => s + ll(r.p, r.o), 0) / withMk.length : null;
+  const llClose = withMk.length ? withMk.reduce((s, r) => s + ll(M.devigProp(r.close), r.o), 0) / withMk.length : null;
+  const llOpen = withMk.length ? withMk.reduce((s, r) => s + ll(M.devigProp(r.odds), r.o), 0) / withMk.length : null;
+  const byLeague = Object.entries(per).map(([lg]) => ({ lg, ...evalSet(all.filter((r) => r.lg === lg)) })).filter((x) => x.n >= 10).sort((a, b) => b.n - a.n);
+  const days = all.map((r) => r.day); const iso = (d) => new Date(d * 864e5).toISOString().slice(0, 10);
+  const recs = all.filter((r) => r.odds).map((r) => ({ p: r.p, mk: M.devigProp(r.odds), o: r.o })); const calAll = C.fitCal(recs); const cut = Math.floor(recs.length * 0.6); const calTr = C.fitCal(recs.slice(0, cut));
+  const ho = all.filter((r) => r.odds).slice(cut); const hoCal = ho.map((r) => ({ ...r, p: C.applyCal(r.p, M.devigProp(r.odds), calTr) })); const holdout = { n: ho.length, cal: { beta: calTr.beta, wm: calTr.wm }, raw: evalSet(ho), calibrated: evalSet(hoCal), llRaw: ho.reduce((a, r) => a - Math.log(Math.max(1e-9, r.p[r.o])), 0) / ho.length, llCal: hoCal.reduce((a, r) => a - Math.log(Math.max(1e-9, r.p[r.o])), 0) / ho.length };
+  bt = { date: TODAY, calPrior: { beta: calAll.beta, wm: calAll.wm, active: calAll.active, n: calAll.n, src: "Backtest" }, holdout, n: all.length, nOdds: withMk.length, from: iso(Math.min(...days)), to: iso(Math.max(...days)), rule: "Wette auf das Ergebnis mit größtem Edge, wenn 3–15 %; Quote = Pinnacle-Eröffnungskurs (sonst Marktschnitt/Bet365); Fit nur mit Spielen vor dem jeweiligen Block",
+    overall: evalSet(all), thr5: (() => { const bets = C.roiBacktest(all, null, 5, false); return { n: bets.bets.length, roi: bets.roi, ci: bets.ci }; })(), ll: { model: llModel, close: llClose, open: llOpen }, byLeague, leagues: Object.keys(per).length, secs: Math.round((Date.now() - t0) / 1000) };
+  log(`Backtest: Kalibrierung β ${bt.calPrior.beta}, Markt ${bt.calPrior.wm}; Hold-out ROI roh ${(bt.holdout.raw.roi * 100).toFixed(1)} % → kalibriert ${(bt.holdout.calibrated.roi * 100).toFixed(1)} % (n ${bt.holdout.calibrated.n});`+`\n  Backtest: ${bt.n} Spiele (${bt.from} bis ${bt.to}), Wetten ${bt.overall.n}, ROI ${(bt.overall.roi * 100).toFixed(1)} %, CLV ${bt.overall.clv === null ? "–" : (bt.overall.clv * 100).toFixed(1) + " %"}; LL Modell ${llModel && llModel.toFixed(4)} vs Schlusskurs ${llClose && llClose.toFixed(4)} (${bt.secs}s)`);
+} else log("Backtest: von heute übernommen");
+/* ---------- 1) Prognosen protokollieren ---------- */
+const autoFx = {}; for (const [k, v] of Object.entries(auto.fb || {})) autoFx["fb|" + k] = v; for (const [k, v] of Object.entries(auto.nfl || {})) autoFx["nfl|" + k] = v;
+const learnedW = { fb: prevLearn.weights && prevLearn.weights.fb && prevLearn.weights.fb.active ? prevLearn.weights.fb.w : {}, nfl: prevLearn.weights && prevLearn.weights.nfl && prevLearn.weights.nfl.active ? prevLearn.weights.nfl.w : {} };
+const calState = { fb: prevLearn.cal && prevLearn.cal.fb, nfl: prevLearn.cal && prevLearn.cal.nfl };
+const inj = C.injectAutoOdds(snap.FB_FIX, auto.fb); const data = { ...snap, FB_FIX: inj.fix };
+const cap = {}; const wxOf = (g) => (snap.NFL_WX ? snap.NFL_WX[g.ts + "|" + g.h] || null : null);
+const base = C.makeHooks({ factors: { fb: {}, nfl: {} }, inputs: {}, cal: calState, wxOf, factorsOn: true, autoFx, learned: learnedW });
+const hooks = { fb: base.fb, nfl: (g, m, t) => { cap[C.nflKey(g)] = { m, t }; return base.nfl(g, m, t); }, post: base.post };
+const model = M.createModel(data, undefined, hooks); model.NFL_WX_ = snap.NFL_WX;
+const rows = model.topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
+const oddsSrc = (g) => inj.src[g.ts + "|" + g.h + "|" + g.a] || "football-data";
+const cands = C.buildCandidates(rows.filter((r) => r.g.ts.slice(0, 10) >= TODAY), { model, autoFx, inputs: {}, factorsOn: true, cap, oddsSrc, nflAutoOf: (g) => C.nflAuto(g, wxOf(g)) });
+const byKey = new Map(preds.map((p) => [p.key || p.id, p])); let nNew = 0, nUpd = 0;
+for (const c of cands) { const ex = byKey.get(c.key); const rec = C.autoLogUpdate(ex, c, NOW.getTime()); if (!rec) continue; if (ex) nUpd++; else nNew++; byKey.set(c.key, rec); }
+preds = [...byKey.values()];
+/* ---------- 2) Abgleich mit Ergebnissen ---------- */
+const ch = C.reconcile(preds, results, NOW.toISOString());
+const etN = preds.filter((p) => p.et).length;
+preds.sort((a, b) => (a.ts < b.ts ? -1 : 1)); const keep = LV.addDays(TODAY, -400); preds = preds.filter((p) => p.ts.slice(0, 10) >= keep);
+log(`predlog: ${nNew} neu, ${nUpd} aktualisiert, ${ch.length} abgeglichen (davon ${etN} mit Verlängerung/Elfmeterschießen gesamt), ${preds.length} gesamt`);
+wj(DATA + "/predlog.json", { generatedAt: NOW.toISOString(), note: "Automatisches Prognose-Log: jede Prognose wird vor Anstoß gespeichert und nach Anstoß eingefroren.", preds });
+
+/* ---------- 3) Kalibrierung, Gewichte, Paper-Trading ---------- */
+const L = C.learnFrom(preds); const strip = (x) => ({ n: x.n, nm: x.nm, beta: x.beta, wm: x.wm, active: x.active, wf: x.wf, hist: x.hist.slice(-60).map((h) => ({ i: h.i, cumLL: h.cumLL, rollLL: h.rollLL, cumHit: h.cumHit })) });
+const wFb = C.learnWeightsFb(preds), wNfl = C.learnWeightsNfl(preds); const paper = C.paperSummary(preds); delete paper.list;
+const byComp = {}; for (const p of preds) { const b = C.betOutcome(p); if (!b || !b.done) continue; const x = (byComp[p.comp] = byComp[p.comp] || { n: 0, pnl: 0, staked: 0 }); x.n++; x.pnl += b.pnl; x.staked += b.stake; }
+log(`Lernen: Fußball n=${L.fb.n}, NFL n=${L.nfl.n}; Gewichte Fußball: ${wFb.reason || "aktiv=" + wFb.active}; Paper: ${paper.n} Wetten, ${paper.settled} abgerechnet, ROI ${(paper.roi * 100).toFixed(1)} %`);
+
+wj(DATA + "/learn.json", { schema: 1, generatedAt: NOW.toISOString(), cal: { fb: strip(L.fb), nfl: strip(L.nfl) }, weights: { fb: wFb, nfl: wNfl }, paper: { ...paper, byComp, rule: C.PAPER }, backtest: bt, counts: { preds: preds.length, open: preds.filter((p) => !p.result).length, resolved: preds.filter((p) => p.result).length, et: etN } });

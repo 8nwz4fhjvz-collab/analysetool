@@ -1,0 +1,107 @@
+# Analysetool – iPhone-Web-App (PWA)
+
+Eigenständige, installierbare Web-App für Fußball- und NFL-Prognosen (Poisson/Dixon-Coles und Elo), ohne Build-Schritt zur Laufzeit.
+Stand der Daten: siehe `data/snapshot.json` (`STAND_T`). Ab **1.2.0 vollautomatisch**: Faktoren, Quoten, Ergebnisse, Prognose-Log, Lernen und eSports-Daten kommen aus einer Pipeline (siehe unten); Eingabefelder sind nur noch optionale Überschreibungen. Es wurde **nichts deployt**, **kein Konto angelegt**, nichts gesendet.
+
+## Starten
+```bash
+npm install                 # nur für Tests (Playwright, esbuild); die App selbst braucht keine Pakete
+node tools/serve.mjs 8080   # statischer Server, dann http://localhost:8080
+```
+Parameter an der Adresse: `?nolive` (kein Live-Abruf), `?nosw` (ohne Service Worker), `?nostore` (IndexedDB abschalten, Fallback testen).
+
+## Aufbau
+| Pfad | Inhalt |
+|---|---|
+| `index.html`, `manifest.webmanifest`, `sw.js`, `icons/` | PWA-Hülle: Manifest (standalone, de), iOS-Metatags, Touch-Icon, Service Worker (Shell cache-first, Snapshot network-first) |
+| `css/app.css` | echtes CSS: untere Tab-Leiste, Karten, Wahrscheinlichkeitsbalken, Ampel-Pillen, Dark Mode (System + manuell), Safe-Area-Insets |
+| `js/app.js` | UI, Router (`#/heute`, `#/tipps`, `#/analyse/...`, `#/quoten/...`, `#/mehr/...`), Zustand |
+| `js/model.js` | Rechenkern (Dixon-Coles-Raster, NFL-Elo, Margen-/Totalverteilung, Marge entfernen, Quotenumrechnung). **Generiert** aus der Canvas-Page mit `node tools/extract_model.mjs` – dieselben Zahlen wie die Page |
+| `js/live.js` | Live-Abruf: reine Funktionen (Zeit, CSV, Zusammenführen, Elo, Wetter) plus `runLive()` |
+| `js/calc.js` | Rechenkern der Werkzeuge (getestet): Faktor-Wirkungen, Kalibrierung/Lernen, Abgleich, Handicap-/Team-Total-Tabellen, Live-Anpassung, Fit + Backtest + ROI, eSports-Auswertung |
+| `js/auto.js` | Auto-Faktoren (rein, getestet): Form, Ruhetage, Reise, Tabelle/Motivation, H2H, Wetterklassen, FPL-Ausfälle, ESPN-Quoten, QB-Status, nflverse-Teamwerte |
+| `pipeline/` | Daten-Pipeline (Python 3 + Node ≥ 22): `run.sh` ruft Abruf → Dixon-Coles-Fit → Snapshot → `auto/run.mjs` (Faktoren, Ergebnisse, Stadionorte, eSports) → `auto/learn.mjs` (Prognose-Log, Lernen, Backtest/CLV) auf |
+| `js/tools.js` | Oberfläche und Zustand der Werkzeuge (Analyse › Werkzeuge) und der Zusatzabschnitte im Spieldetail |
+| `js/store.js` | Speicher: IndexedDB, Fallback localStorage, Fallback Speicher; Export/Import |
+| `data/*.json` | `snapshot.json` (Ratings, Spielplan, Quoten, Elo), `auto.json` (Faktoren/Abdeckung/Quellenstatus), `results.json` (Ergebnisse inkl. Verlängerung), `predlog.json` (Prognose-Log), `learn.json` (Lernstand, Backtest, CLV), `esports_battle.json`, `venues.json` (Stadionorte) |
+| `tools/` | `build_snapshot.mjs`, `update_data.sh`, `bump_version.mjs`, `extract_model.mjs`, `make_icons.py`, `serve.mjs` |
+| `tests/unit`, `tests/e2e`, `tests/fixtures` | Tests, eingefrorene Daten vom 02.12.2026 (tests/fixtures/data) für reproduzierbare Läufe |
+| `screens/` | echte Screenshots (iPhone, 390×844 @3x) |
+
+## Funktionen
+- **Heute**: Spiele je Tag als Karten (Wahrscheinlichkeitsbalken 1 / X / 2, Tipp, Ampeln), Tag blättern, Sortierung (Uhrzeit / sicherster Tipp / Value), Filter, Tagesüberblick, Details und Vollanalyse je Karte.
+- **Top-Tipps**: Rangliste nach Sicherheit, Value (Edge), Über/Unter oder erwarteten Toren; Filter Zeitraum, Sportart, Wettbewerb, Mindest-Wahrscheinlichkeit, Datenhinweise ausblenden.
+- **Analyse**: Spiel (Märkte, Ergebnis-Heatmap, Margenverteilung, Wetter, Verletzungen, eigene Quoten → Modell gegen Markt), freie Paarung Fußball und NFL, Teamstärken.
+- **Quoten**: Rechner (Dezimal/Amerikanisch/Bruch, Marge entfernen proportional/Potenz/Shin, Value und Kelly mit Limit), Wett-Tracker (ROI, Trefferquote), Prognose-Log (Brier-Score, Trefferquote).
+- **Mehr**: Anleitung, Daten & Live (Quellenstatus, Live-Aktualisierung, CSV-Import, Snapshot-Import, Sicherung/Löschen, Darstellung), Methodik.
+- **Werkzeuge (Analyse › Werkzeuge, ab 1.1.0)**:
+  - *Einflussfaktoren*: 16 Fußball-Faktoren (je Team, im Spieldetail einklappbar) und NFL-Faktoren (QB-Ausfall, Wind, Temperatur, Dome, EPA, Turnover-Regression, Pace u. a.) mit Standardgewichten; Gewichte unter Werkzeuge › Gewichte einstellbar, alles lokal gespeichert. Die Prognose in Heute, Top-Tipps und Analyse nutzt die Eingaben. NFL-Werte für Ruhe, Dome, Wind, Kälte, Regen, Division wirken als Abweichung vom Automatikwert (keine Doppelzählung).
+  - *Eigener Fit*: Dixon-Coles (Maximum Likelihood, Zeitzerfall, Shrinkage) aus eingefügten Ergebnissen/CSV (auch football-data) oder den Snapshot-Daten BL/PL; Walk-forward-Backtest mit Brier, Log-Loss, RPS, Kalibrierungsdiagramm, ROI-Backtest (nur mit Quoten in den Daten), Ensemble-Gewichtung, Ensemble-Prognose je Paarung.
+  - *Heatmaps*: Asian Handicap (inkl. Viertellinien), Team-Totals, Correct Score (5×5 bis 11×11), NFL-Spread-Heatmap.
+  - *Live-Anpassung*: nach Spielminute und Spielstand (Restspiel-Modell mit Boost für den Rückstand).
+  - *eSports-Rechner* (Battle, Valkyrie, Valhalla Cup): Spielliste einfügen, Verteilung, Trefferquote je Linie mit 90 %-Intervall bis 8,5, HT-Linien bis 4,5, Tageszeit, Spielerpaarungen mit Shrinkage, Paarungs-Prognose. Keine Beispieldaten in der App.
+  - *Lernschleife*: gespeicherte Prognosen werden beim Live-Abruf mit den geholten Ergebnissen abgeglichen (Fußball über OpenLigaDB/ESPN, NFL über nflverse); daraus werden Schärfe (β) und Marktanteil nachjustiert (ab 20 abgeglichenen Prognosen je Sportart, Walk-forward geprüft), Güteverlauf und Kalibrierung werden angezeigt, JSON-Export/Import.
+- **Automatik (1.2.0)**: Auto-Werte je Faktor mit Badge „Auto“/„manuell“, Quellen-/Frische-/Abdeckungstabelle, automatisches Prognose-Log vor Anstoß (App und Pipeline), Ergebnisse inkl. Verlängerung/Elfmeterschießen (1X2 = Remis nach 90 Minuten), Online-Lernen der Faktorgewichte (Poisson-ML mit Ridge-Prior und Hold-out), Paper-Trading (3–15 % Edge, 10 € Standardeinsatz, automatische Abrechnung, ROI und CLV), Backtest/CLV aus football-data-Quoten, eSports „Battle“ automatisch (ESportsBattle-API).
+- **Persistenz**: Prognosen, Wetten, eigene Quoten, Einstellungen, letzter Live-Stand in IndexedDB (`navigator.storage.persist()` wird angefragt).
+- **Offline**: App-Hülle und letzter Snapshot kommen aus dem Cache; Live-Abruf scheitert sauber („Stand bleibt“).
+
+## Datenquellen: live vs. Workflow
+| Quelle | Aus dem Browser (CORS)? | Verwendung |
+|---|---|---|
+| OpenLigaDB | ja | Spielplan DFB-Pokal, Bundesliga 1–3, live |
+| ESPN Scoreboard (Fußball, 24 Wettbewerbe) | ja, aber **inoffiziell** | Spielplan der übrigen Ligen/Pokale/Europa, live |
+| nflverse `games.csv` (raw.githubusercontent.com) | ja | NFL-Plan, Linien, Ergebnisse → Elo wird im Browser neu gerechnet (2,2 MB je Abruf) |
+| ESPN NFL Scoreboard + Verletzungen | ja, inoffiziell | NFL-Ergebnisse, Spielorte, Verletzungsmeldungen |
+| Open-Meteo (Wetter, Geocoding) | ja | NFL-Wetter zum Anstoß |
+| football-data.co.uk | **nein** (302, kein CORS-Header) | Ergebnisse und **Quoten**, Grundlage der **Dixon-Coles-Ratings** → nur über Workflow |
+
+Live ersetzt die Spiele der Wettbewerbe, deren Quelle antwortet. Fällt eine Quelle aus, bleiben die Snapshot-Spiele dieses Wettbewerbs. Quoten werden aus dem Snapshot oder aus eigenen/importierten Werten übernommen (nie erfunden). Ein Live-Stand gilt nur, wenn er neuer ist als der Snapshot.
+
+### Automatik: Pipeline und Workflow
+| Quelle | Aus dem Browser? | Verwendung | Automatik |
+|---|---|---|---|
+| football-data.co.uk (CSV, `fixtures.csv`) | nein (kein CORS) | Ergebnisse, Quoten (Eröffnung/Schluss), Historie für Fit und Backtest | Pipeline |
+| ESPN Scoreboards (Fußball, 24 Wettbewerbe, NFL) | ja, inoffiziell | Spielplan, Ergebnisse inkl. Verlängerung/Elfmeterschießen, Stadion (Venue), Quoten (DraftKings), NFL-Verletzungen, Depth Chart | Pipeline + live |
+| OpenLigaDB | ja | Bundesliga 1–3, DFB-Pokal: Spielplan, Ergebnisse (Verlängerung/Elfmeter) | Pipeline + live |
+| Open-Meteo (Wetter, Geocoding) | ja | Stadion-Koordinaten, Wetter zum Anstoß | Pipeline + live (NFL) |
+| Fantasy Premier League API | nein (kein CORS) | Ausfälle/Sperren/Torwart, nur Premier League | Pipeline |
+| nflverse (`games.csv`, `stats_team_week`) | ja / nein | NFL-Plan, Linien, Ergebnisse, EPA, Tempo, Turnover | Pipeline + live |
+| ESportsBattle API (football.esportsbattle.com) | nein (kein CORS) | eSports „Battle“ (8-Minuten-Ligen) | Pipeline |
+
+`bash pipeline/run.sh` baut alles (ca. 6–10 Minuten, braucht Python 3, Node ≥ 22 und `npm ci`): `data/snapshot.json`, `auto.json`, `results.json`, `predlog.json`, `learn.json`, `esports_battle.json`, `venues.json`. `--no-fetch` überspringt den Abruf. Die App holt diese Dateien beim Öffnen (Service Worker: network-first) und fällt offline auf den zuletzt gespeicherten Stand zurück. Überall, wo eine Quelle ausfällt, bleibt der letzte Stand erhalten und die Quelle erscheint als „alt“ oder „Fehler“.
+
+**Workflow** `.github/workflows/pipeline.yml` (aktiv, sobald das Repository auf GitHub liegt): alle 3 Stunden (`17 */3 * * *` UTC) plus vor typischen Anstoßzeiten (`41 11,13,16,18 * * *` UTC), manuell startbar, bei Änderung der App-Dateien. Schritte: Unit-Tests, Pipeline, Datenprüfung (`tools/check_data.mjs`), Stand ins Repository committen (Prognose-Log, Stadion-Cache, eSports-Verlauf bleiben so erhalten), Pages-Artefakt bauen (nur App-Dateien und `data/`), deployen. Schlägt ein Schritt fehl, wird nicht veröffentlicht und die Seite zeigt den letzten guten Stand. GitHub startet geplante Läufe teils verspätet oder lässt sie bei Last aus.
+
+**Exakte Schritte zum Hosten (noch nichts davon ausgeführt):**
+1. Auf GitHub ein Repository anlegen (**öffentlich** empfohlen: bei privaten Repositories begrenzt das kostenlose Kontingent die Actions-Minuten auf 2 000 pro Monat, dieser Takt braucht grob 3 000).
+2. Im Ordner `analysetool-app`: `git init -b main && git add -A && git commit -m "Analysetool" && git remote add origin <URL> && git push -u origin main`. (`pipeline/data/raw` und `node_modules` sind ausgeschlossen; `data/` und `pipeline/data/*.json` gehören ins Repository.)
+3. Im Repository: Settings › Pages › Source = **GitHub Actions**. Settings › Actions › General › Workflow permissions = **Read and write**.
+4. Actions › „Pipeline und Pages“ › **Run workflow**. Nach dem ersten grünen Lauf steht die Adresse unter Settings › Pages (`https://<name>.github.io/<repo>/`).
+5. Auf dem iPhone in Safari öffnen › Teilen › Zum Home-Bildschirm.
+Ohne GitHub: `bash pipeline/run.sh` per Cron auf einem Rechner und `data/`, `index.html`, `js/`, `css/`, `icons/`, `sw.js`, `manifest.webmanifest` auf jeden statischen HTTPS-Host legen.
+
+## Tests
+```bash
+npm run test:unit   # 48 Tests (node --test)
+npm run test:e2e    # 38 Tests, Headless-Chromium im iPhone-14-Profil, schreibt auch screens/*.png
+```
+Unit: Werkzeuge-Rechenkern (Faktoren, Kalibrierung auf synthetischen Daten mit bekannter Wahrheit, Abgleich, Heatmap-Summen, Live-Anpassung, Fit/Backtest, eSports), Rechenkern (Summen = 100 %, Referenzwerte der Canvas-Page, Elo, Entfernen der Marge, Umrechnung), Live-Pipeline gegen gespeicherte Rohdaten (identisch zur Python-Pipeline: 234 Fußballspiele, NFL-Elo-String), Ausfall einer Quelle, Store-Fallback, Manifest/Icons/iOS-Metatags/Service-Worker-Dateiliste.
+E2E: Start, Manifest + Icons, Service Worker + Offline-Start, Navigation, Karten, Ampeln, Filter, Analyse, Prognose-Log und Tracker mit Neustart (IndexedDB), Rechner, Dunkelmodus, Layout ohne Querscrollen, Live mit gemockten Quellen **und mit den echten Quellen**, CSV-/Snapshot-Import, Fallback-Speicher, Tageswechsel, Werkzeuge (Faktoren, Fit/Backtest/ROI, Heatmaps, Live-Anpassung, eSports, Lernschleife mit Export/Import), Screenshots.
+
+## Hosting-Optionen (nichts eingerichtet)
+iOS verlangt für „Zum Home-Bildschirm“ mit Service Worker eine **HTTPS-Adresse** (localhost reicht nur am selben Gerät).
+1. **GitHub Pages** (+ optional Action für den täglichen Snapshot): kostenlos und einfach; mit kostenlosem Konto in der Regel nur mit öffentlichem Repository (bitte vor Nutzung prüfen).
+2. **Cloudflare Pages / Netlify**: statisches Hosting, optional Zugangsschutz; Snapshot-Update per Upload oder Git.
+3. **Eigener Rechner/Server** hinter Tailscale (HTTPS über `tailscale serve`) oder eigener Domain: volle Kontrolle, `update_data.sh` per Cron.
+
+Der Nutzer müsste bestätigen: welche Plattform; ob dafür ein Konto/Repository angelegt werden darf (öffentlich oder privat); Domain/Adresse; ob die Pipeline (Python/TS-Skripte) mit ins Repository darf; wer den Snapshot wie oft aktualisiert (täglich automatisch vs. manuell); ob die Daten öffentlich einsehbar sein dürfen.
+
+## Grenzen und Ehrlichkeit
+- **Nicht auf einem echten iPhone/Safari getestet.** Geprüft wurde Chromium im iPhone-14-Profil (Viewport, DPR 3, Touch, Mobile-UA). WebKit ließ sich auf dieser Box nicht starten (Systembibliotheken fehlen, kein Root). Installation per „Zum Home-Bildschirm“, Standalone-Statusleiste und Safe-Area müssen auf dem Gerät gesichtet werden.
+- Die Tests maskieren den Marker „HeadlessChrome“ in den Client-Hints, weil ESPN diesen Browser sonst mit 403 abweist; ein echtes iPhone sendet ihn nicht. ESPN ist eine **inoffizielle** Schnittstelle und kann sich jederzeit ändern.
+- Ratings (Dixon-Coles) und Football-data-Quoten sind nur so aktuell wie der letzte Workflow-Lauf; Live-Abruf liefert Spielplan, Ergebnisse, NFL-Elo, Verletzungen, Wetter.
+- **Automatik 1.2.0, ehrlich gelesen**: Ob etwas wirklich automatisch ist, steht je Faktor in der App (Mehr › Daten & Live › Automatik) und unten in der Tabelle. Nicht frei und zuverlässig verfügbar: Startaufstellungen (ESPN füllt `rosters` erst etwa eine Stunde vor Anstoß; geprüft: 2 h vorher leer; OpenLigaDB hat keine), Ausfälle/Sperren außerhalb der Premier League, Schiedsrichter, NFL-Moneyline, Valkyrie/Valhalla Cup (TipManager antwortet mit 403, `robots.txt` sperrt `/api/`; nicht umgangen). The Odds API bräuchte einen kostenlosen Key.
+- **Backtest-Ergebnis**: Das reine Modell schlägt Pinnacle-Eröffnungskurse in 14 074 Spielen (2024 bis 2026) nicht (ROI bei 3–15 % Edge ca. −11 %, Closing-Line-Value ca. −1 %). Die App zeigt das offen; Paper-Trading dient der laufenden Kontrolle, nicht als Wettempfehlung.
+- iOS kann Website-Daten löschen, wenn die App wochenlang nicht benutzt wird (außerhalb des Home-Bildschirms früher). Darum gibt es Sicherung/Export in Mehr.
+- Eigenes `games.csv` (2,2 MB) wird bei jedem Live-Abruf geladen (mobil Datenvolumen).
+- Keine Wett- oder Anlageberatung; Modellwahrscheinlichkeiten sind Schätzungen.

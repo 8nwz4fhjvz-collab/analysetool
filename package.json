@@ -1,0 +1,19 @@
+{
+  "name": "analysetool-app",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Analysetool Fußball & American Football als installierbare iPhone-Web-App (PWA)",
+  "scripts": {
+    "serve": "node tools/serve.mjs",
+    "build:data": "node tools/build_snapshot.mjs",
+    "build:model": "node tools/extract_model.mjs",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test": "npm run test:unit && npm run test:e2e"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright": "^1.65.2"
+  }
+}
