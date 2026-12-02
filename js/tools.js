@@ -24,7 +24,7 @@ export function createTools(env) {
   }
   const autoFx = () => S.autoFx || {};
   const curCfg = () => ({ factors: st.factors, inputs: st.inputs, factorsOn: st.factorsOn, autoFx: autoFx(), learned: st.learnOn && st.learnedW ? { fb: st.learnedW.fb, nfl: st.learnedW.nfl } : {}, cal: st.learnOn && st.learned ? { fb: st.learned.fb, nfl: st.learned.nfl } : {}, wxOf: (g) => (S.model && S.model.NFL_WX_ ? S.model.NFL_WX_[g.ts + "|" + g.h] || null : null) });
-  const hooks = () => ({ fb: (g) => C.makeHooks(curCfg()).fb(g), nfl: (g, m, t) => { cap[C.nflKey(g)] = { m, t }; return C.makeHooks(curCfg()).nfl(g, m, t); }, post: (rows, h) => C.makeHooks(curCfg()).post(rows, h) });
+  const hooks = () => ({ fb: (g) => C.makeHooks(curCfg()).fb(g), nfl: (g, m, t, x) => { cap[C.nflKey(g)] = { m, t: t + C.nflTeamAdj(x) }; return C.makeHooks(curCfg()).nfl(g, m, t, x); }, post: (rows, h) => C.makeHooks(curCfg()).post(rows, h) });
   const autoOf = (key) => (autoFx()[key] && autoFx()[key].f) || null;
   const calCfg = (sp) => (st.learnOn && st.learned && st.learned[sp] && st.learned[sp].active ? st.learned[sp] : null);
   const cal = (sp, p, mk) => { const c = calCfg(sp); return c ? C.applyCal(p, mk, c) : p; };

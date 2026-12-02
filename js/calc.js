@@ -110,12 +110,35 @@ export function mergeFx(auto, manual) { const o = { ...(auto || {}) }; for (cons
 export function fxSource(auto, manual, k) { const m = manual && manual[k]; if (m !== "" && m !== undefined && m !== null) return "manuell"; if (auto && auto[k] !== undefined && auto[k] !== "" && auto[k] !== null) return "auto"; return null; }
 /** Wirksame Gewichte: Handeingabe > gelernt > Canvas-Prior. */
 export const effWeights = (manual, learned) => ({ ...(learned || {}), ...(manual || {}) });
+/** NFL-Kalibrierung (Backtest nflverse 2019–2026, 2050 Spiele, tools/nfl_backtest.mjs):
+ *  Spread: mov − Markt ~ b·(Elo − Markt) ergibt b = −0,02 ± 0,09 → Elo bringt über dem Markt nichts; Gewicht 0,2 ≈ obere 95-%-Grenze (0,15) gerundet.
+ *  Total: Teamdaten-Modell b = −0,09 ± 0,10 (n = 1536) → Gewicht 0,1; konstanter Ligaschnitt (45,2) hatte RMSE 13,85, Teamschnitte (k = 4) 13,60, Markt 13,10.
+ *  Warnschwellen 3 Pkt. Spread / 4 Pkt. Total (≈ 1 Standardabweichung der Modell-Markt-Abweichung: 3,3 bzw. 3,4). Edge-Deckel 10 %. */
+export const NFL_BLEND = { spread: 0.2, total: 0.1, warnSpread: 3, warnTotal: 4, edgeMax: 0.10, kTeams: 4, league: 45.2 };
+/** Total aus Saisonschnitten (Punkte für + gegen je Spiel), zum Ligaschnitt geschrumpft n/(n+k). ctx: {ph, pa} mit {n, pf, pa}. */
+export function nflTeamAdj(ctx) {
+  if (!ctx || !ctx.ph || !ctx.pa) return 0; const f = (p) => { const w = p.n / (p.n + NFL_BLEND.kTeams); return isFinite(w) && p.pf + p.pa > 0 ? (w * (p.pf + p.pa - NFL_BLEND.league)) / 2 : 0; }; return f(ctx.ph) + f(ctx.pa);
+}
 /** Hooks für createModel: Einflussfaktoren (Auto-Werte + manuelle Überschreibung, gelernte Gewichte) und Kalibrierung der Ranglisten. */
 export function makeHooks({ factors = {}, inputs = {}, cal = {}, wxOf = () => null, factorsOn = true, autoFx = {}, learned = {} }) {
   const fxFb = (g) => mergeFx(autoFx[fbKey(g)] && autoFx[fbKey(g)].f, inputs[fbKey(g)]); const fxNfl = (g) => mergeFx(autoFx[nflKey(g)] && autoFx[nflKey(g)].f, inputs[nflKey(g)]);
   const fb = (g) => { if (!factorsOn) return null; const inp = fxFb(g); if (!hasInputs(inp)) return null; const e = fbFactorEffect(inp, effWeights(factors.fb, learned.fb)); return [e.fh, e.fa]; };
-  const nfl = (g) => { if (!factorsOn) return null; const inp = fxNfl(g); if (!hasInputs(inp)) return null; const e = nflFactorEffect(inp, effWeights(factors.nfl, learned.nfl), nflAuto(g, wxOf(g))); return [e.dm, e.dt]; };
-  const post = (rows, h) => { if (factorsOn) for (const r of rows) { if (r.g.sp !== "nfl") continue; const a = autoFx[nflKey(r.g)]; if (a && a.qb) r.warn = (r.warn || []).filter((w) => !/^QB\/Verletzungen nicht im Modell/.test(w)).concat(a.qb.h && a.qb.h.p > 0 || a.qb.a && a.qb.a.p > 0 ? ["QB-Status automatisch eingerechnet"] : []); }
+  const rawNfl = {};
+  const nfl = (g, m, t, ctx) => {
+    const adj = nflTeamAdj(ctx); let dm = 0, dt = adj;
+    if (factorsOn) { const inp = fxNfl(g); if (hasInputs(inp)) { const e = nflFactorEffect(inp, effWeights(factors.nfl, learned.nfl), nflAuto(g, wxOf(g))); dm += e.dm; dt += e.dt; } }
+    const M1 = m + dm, T1 = t + dt; rawNfl[nflKey(g)] = { m: M1, t: T1 };
+    if (g.mk !== null && g.mk !== undefined) dm += NFL_BLEND.spread * M1 + (1 - NFL_BLEND.spread) * -g.mk - M1;
+    if (g.tot !== null && g.tot !== undefined) dt += NFL_BLEND.total * T1 + (1 - NFL_BLEND.total) * g.tot - T1;
+    return Math.abs(dm) < 1e-12 && Math.abs(dt) < 1e-12 ? null : [dm, dt];
+  };
+  /** NFL: Rohwerte des Modells (ohne Marktschrumpfung), Abweichung zum Markt, Warnlabel und Edge-Deckel. */
+  const nflGuard = (rows) => { for (const r of rows) { if (r.g.sp !== "nfl") continue; const raw = rawNfl[nflKey(r.g)]; if (!raw) continue; r.mgRaw = raw.m; r.expRaw = raw.t; const w = (r.warn || []).slice();
+      if (r.g.mk !== null && r.g.mk !== undefined) { r.dSp = -raw.m - r.g.mk; if (Math.abs(r.dSp) > NFL_BLEND.warnSpread) w.push("Modell-Spread weicht " + M.D(Math.abs(r.dSp), 1) + " Pkt. vom Markt ab (Warnschwelle " + NFL_BLEND.warnSpread + "): reines Modell " + M.D(-raw.m, 1) + " gegen Markt " + M.D(r.g.mk, 1) + "; die Anzeige ist zum Markt hin gemischt (" + Math.round(NFL_BLEND.spread * 100) + " % Modell)"); }
+      if (r.g.tot !== null && r.g.tot !== undefined) { r.dTot = raw.t - r.g.tot; if (Math.abs(r.dTot) > NFL_BLEND.warnTotal) w.push("Modell-Total weicht " + M.D(Math.abs(r.dTot), 1) + " Pkt. vom Markt ab (Warnschwelle " + NFL_BLEND.warnTotal + "): reines Modell " + M.D(raw.t, 1) + " gegen Markt " + M.D(r.g.tot, 1) + "; angezeigt wird der zum Markt hin gemischte Wert (" + Math.round(NFL_BLEND.total * 100) + " % Modell)"); }
+      if (r.edge !== null && r.edge > NFL_BLEND.edgeMax) { r.edgeRaw = r.edge; r.edge = NFL_BLEND.edgeMax; w.push("Edge auf " + M.D(NFL_BLEND.edgeMax * 100, 0) + " % gedeckelt (gerechnet " + M.D(r.edgeRaw * 100, 1) + " %): bei NFL-Spreads gelten Edges über 10 % als Modellabweichung, nicht als Value"); }
+      r.warn = w; } };
+  const post = (rows, h) => { nflGuard(rows); if (factorsOn) for (const r of rows) { if (r.g.sp !== "nfl") continue; const a = autoFx[nflKey(r.g)]; if (a && a.qb) r.warn = (r.warn || []).filter((w) => !/^QB\/Verletzungen nicht im Modell/.test(w)).concat(a.qb.h && a.qb.h.p > 0 || a.qb.a && a.qb.a.p > 0 ? ["QB-Status automatisch eingerechnet"] : []); }
     const cf = cal.fb && cal.fb.active ? cal.fb : null, cn = cal.nfl && cal.nfl.active ? cal.nfl : null; if (!cf && !cn) return rows;
     for (const r of rows) {
       if (r.g.sp === "fb" && cf) { const mk = r.g.odds && r.g.odds.length === 3 ? devigProp(r.g.odds) : null; r.praw = r.o; r.o = applyCal(r.o, mk, cf); let bi = 0; for (let i = 1; i < 3; i++) if (r.o[i] > r.o[bi]) bi = i; r.pTop = r.o[bi]; r.tip = bi === 0 ? "Sieg " + h.fbNm(r.g.h) : bi === 1 ? "Remis" : "Sieg " + h.fbNm(r.g.a);

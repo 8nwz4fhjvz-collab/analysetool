@@ -82,7 +82,7 @@ Ohne GitHub: `bash pipeline/run.sh` per Cron auf einem Rechner und `data/`, `ind
 
 ## Tests
 ```bash
-npm run test:unit   # 48 Tests (node --test)
+npm run test:unit   # 52 Tests (node --test)
 npm run test:e2e    # 38 Tests, Headless-Chromium im iPhone-14-Profil, schreibt auch screens/*.png
 ```
 Unit: Werkzeuge-Rechenkern (Faktoren, Kalibrierung auf synthetischen Daten mit bekannter Wahrheit, Abgleich, Heatmap-Summen, Live-Anpassung, Fit/Backtest, eSports), Rechenkern (Summen = 100 %, Referenzwerte der Canvas-Page, Elo, Entfernen der Marge, Umrechnung), Live-Pipeline gegen gespeicherte Rohdaten (identisch zur Python-Pipeline: 234 Fußballspiele, NFL-Elo-String), Ausfall einer Quelle, Store-Fallback, Manifest/Icons/iOS-Metatags/Service-Worker-Dateiliste.
@@ -105,3 +105,7 @@ Der Nutzer müsste bestätigen: welche Plattform; ob dafür ein Konto/Repository
 - iOS kann Website-Daten löschen, wenn die App wochenlang nicht benutzt wird (außerhalb des Home-Bildschirms früher). Darum gibt es Sicherung/Export in Mehr.
 - Eigenes `games.csv` (2,2 MB) wird bei jedem Live-Abruf geladen (mobil Datenvolumen).
 - Keine Wett- oder Anlageberatung; Modellwahrscheinlichkeiten sind Schätzungen.
+
+## NFL-Modell: Marktschrumpfung (1.2.1)
+
+Auslöser: DET @ ATL zeigte Spread ATL +11,6 (Markt +5,5), Total 44,9 (Markt 54,5) und +23,6 % Edge. Ursachen: (1) Netto-EPA mit Gewicht 30 zählte Teamstärke zusätzlich zum Elo doppelt (−5,7 Pkt. allein), (2) der Total war der konstante Ligaschnitt 45,2 ohne Teamdaten. Backtest `node tools/nfl_backtest.mjs` (nflverse 2019–2026, 2050 Spiele): EPA-Gewicht ≈ 7 ± 2 statt 30; Elo bringt über dem Marktspread nichts (−0,02 ± 0,09), der Teamtotal über dem Markt-Total ebenfalls nicht (−0,09 ± 0,10). Daher: EPA-Gewicht 7, Total aus Teamschnitten (zum Ligaschnitt geschrumpft), Spread zu 20 % und Total zu 10 % Modell (Rest Marktlinie), Warnung bei > 3 Pkt. Spread / > 4 Pkt. Total Abweichung des reinen Modells, Edge-Deckel 10 %. Konstanten: `NFL_BLEND` in `js/calc.js`. Ohne Marktlinie gilt das reine Modell. `js/model.js` hat dafür zwei kleine Handänderungen (Kopfkommentar).

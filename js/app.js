@@ -8,7 +8,7 @@ import { createTools } from "./tools.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -50,7 +50,7 @@ const REFRESH = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" str
 /* ============================ Ampeln ============================ */
 const ampVal = (e) => (e === null ? { t: "n", l: "keine Quote" } : e < 0 ? { t: "r", l: "kein Value (" + SG(e * 100, 1) + " %)" } : e < 0.03 ? { t: "y", l: "Value knapp (" + SG(e * 100, 1) + " %)" } : e <= 0.15 ? { t: "g", l: "Value " + SG(e * 100, 1) + " %" } : { t: "y", l: SG(e * 100, 1) + " % – prüfen" });
 function ampData(r) {
-  if (r.g.sp === "nfl") return [r.g.h, r.g.a].some((k) => /QB:/.test(S.snapInj[k] || "")) ? { t: "y", l: "QB-Meldung bei ESPN" } : { t: "g", l: "keine QB-Meldung bei ESPN" };
+  if (r.g.sp === "nfl") { if (r.dSp !== undefined && Math.abs(r.dSp) > C.NFL_BLEND.warnSpread || r.dTot !== undefined && Math.abs(r.dTot) > C.NFL_BLEND.warnTotal) return { t: "y", l: "Modell weicht stark vom Markt ab" }; return [r.g.h, r.g.a].some((k) => /QB:/.test(S.snapInj[k] || "")) ? { t: "y", l: "QB-Meldung bei ESPN" } : { t: "g", l: "keine QB-Meldung bei ESPN" }; }
   if (r.warn.some((w) => w.indexOf("kein Rating") === 0)) return { t: "r", l: "Team ohne Rating" };
   if (r.warn.length) { const th = r.warn.some((w) => w.indexOf("dünn") === 0), cr = r.warn.indexOf("ligenübergreifend") >= 0; return { t: "y", l: th && cr ? "dünne Daten, ligenübergreifend" : th ? "dünne Daten" : "ligenübergreifend" }; }
   return { t: "g", l: "Daten ok" };
@@ -59,8 +59,8 @@ function cardLines(r) {
   const g = r.g, ln = [];
   if (g.sp === "fb") { ln.push("Erwartete Tore: " + D(r.exp, 2) + " (" + D(r.lh, 1) + " : " + D(r.la, 1) + ")"); ln.push("Über 2,5: " + P(r.p25, 0) + " · Unter 2,5: " + P(1 - r.p25, 0) + " · Beide treffen: " + P(r.bt === null ? 0 : r.bt, 0)); }
   else {
-    ln.push("Modell-Spread: " + nfN(g.h) + " " + SG(-r.mg, 1) + (g.mk !== null ? " · Markt " + SG(g.mk, 1) : ""));
-    ln.push("Total (Modell): " + D(r.exp, 1) + (g.tot !== null ? " · Über Markt-Total " + D(g.tot, 1) + ": " + P(r.pOver, 0) : " · kein Markt-Total"));
+    ln.push("Spread (Modell mit Markt gemischt): " + nfN(g.h) + " " + SG(-r.mg, 1) + (g.mk !== null ? " · Markt " + SG(g.mk, 1) + " · reines Modell " + SG(-r.mgRaw, 1) : ""));
+    ln.push("Total (Modell mit Markt gemischt): " + D(r.exp, 1) + (g.tot !== null ? " · Markt-Total " + D(g.tot, 1) + " · reines Modell " + D(r.expRaw, 1) + " · Über " + P(r.pOver, 0) : " · kein Markt-Total"));
     const wx = S.model.NFL_WX_ ? S.model.NFL_WX_[g.ts + "|" + g.h] : null;
     ln.push(wx ? "Wetter (Open-Meteo): Wind " + D(wx[0], 0) + " mph, " + D(wx[1], 0) + " °F, " + ["kein Niederschlag", "leichter Niederschlag", "starker Niederschlag"][wx[2]] + " · Einfluss auf den Total: " + SG(S.model.wxT(g), 1) + " Pkt." : g.roof === "dome" || g.roof === "closed" ? "Wetter: Dach geschlossen/Dome, kein Wettereinfluss" : "Wetter: keine Prognose vorhanden");
     ln.push("Verletzungen (ESPN, unvollständig, nicht im Modell): " + g.h + ": " + (S.snapInj[g.h] || "keine Angabe") + " | " + g.a + ": " + (S.snapInj[g.a] || "keine Angabe"));
@@ -183,14 +183,14 @@ function detailNfl(r) {
   setCur({ sp: "nfl", key: C.nflKey(g), praw: r.praw || r.o, mk: null, comp: "NFL", h: g.h, a: g.a, ts: g.ts, p: r.o, names: [g.h, g.a], hn, an });
   return `<section class="sect" id="s-top"><h2>${esc(an + " @ " + hn)}</h2><div class="hint">${esc("NFL · " + m.fmtTs(g.ts) + " MEZ" + (g.roof ? " · Dach: " + g.roof : "") + (g.div ? " · Divisionsspiel" : ""))}</div>
   ${probBar(r.o, [hn, an], true)}<div class="pills">${pill(ampVal(r.edge))}${pill(ampData(r))}</div>
-  <div class="metrics"><div class="metric"><b>${SG(-r.mg, 1)}</b><span>Fairer Spread (${esc(g.h)})</span><small>${g.mk !== null ? "Markt " + SG(g.mk, 1) : "kein Markt"}</small></div><div class="metric"><b>${D(r.exp, 1)}</b><span>Total (Modell)</span><small>${g.tot !== null ? "Markt " + D(g.tot, 1) + " · Über " + P(pOver, 0) : "kein Markt-Total"}</small></div>
-  ${cv ? `<div class="metric"><b>${P(cv[0], 0)}</b><span>${esc(g.h)} deckt ${SG(g.mk, 1)}</span><small>Push ${P(cv[1], 0)} · ${esc(g.a)} deckt ${P(cv[2], 0)}</small></div>` : ""}<div class="metric"><b>${r.edge === null ? "–" : SG(r.edge * 100, 1) + " %"}</b><span>Beste Edge</span><small>${esc(r.eLab || "keine Linie")}</small></div></div>
+  <div class="metrics"><div class="metric"><b>${SG(-r.mg, 1)}</b><span>Fairer Spread (${esc(g.h)})</span><small>${g.mk !== null ? "Markt " + SG(g.mk, 1) + " · reines Modell " + SG(-r.mgRaw, 1) : "kein Markt"}</small></div><div class="metric"><b>${D(r.exp, 1)}</b><span>Total (Modell+Markt)</span><small>${g.tot !== null ? "Markt " + D(g.tot, 1) + " · reines Modell " + D(r.expRaw, 1) + " · Über " + P(pOver, 0) : "kein Markt-Total"}</small></div>
+  ${cv ? `<div class="metric"><b>${P(cv[0], 0)}</b><span>${esc(g.h)} deckt ${SG(g.mk, 1)}</span><small>Push ${P(cv[1], 0)} · ${esc(g.a)} deckt ${P(cv[2], 0)}</small></div>` : ""}<div class="metric"><b>${r.edge === null ? "–" : SG(r.edge * 100, 1) + " %"}</b><span>Beste Edge${r.edgeRaw ? " (gedeckelt)" : ""}</span><small>${esc(r.eLab || "keine Linie")}${r.edgeRaw ? " · gerechnet " + SG(r.edgeRaw * 100, 1) + " %" : ""}</small></div></div>
   <button class="btn primary" data-act="savePred">Prognose speichern</button></section>
   <section class="sect" id="s-bars"><h2>Margenverteilung</h2><div class="cols">${bars.map((b) => `<div class="col ${b.k + sLine > 0 ? "w" : b.k + sLine < 0 ? "l" : "p"}" style="height:${((b.p / mx) * 100).toFixed(1)}%" title="${b.k}"></div>`).join("")}</div><div class="axis"><span>${esc(an)} +24</span><span>0</span><span>${esc(hn)} +24</span></div>
   <div class="legend"><span><i class="c0" style="background:var(--accent)"></i>${esc(g.h)} deckt${g.mk !== null ? " " + SG(g.mk, 1) : ""}</span><span><i style="background:var(--teal)"></i>${esc(g.a)} deckt</span></div></section>
   ${T.nflExtras(r)}
   ${fold("Wetter und Verletzungen", `<p>${wx ? esc("Wetter (Open-Meteo, Prognose zum Anstoß): Wind " + D(wx[0], 0) + " mph, " + D(wx[1], 0) + " °F, " + ["kein Niederschlag", "leichter Niederschlag", "starker Niederschlag"][wx[2]] + ". Einfluss auf den Total: " + SG(m.wxT(g), 1) + " Pkt.") : g.roof === "dome" || g.roof === "closed" ? "Dach geschlossen/Dome: kein Wettereinfluss." : "Keine Wetterprognose vorhanden (Dachstatus offen oder Stadt nicht eindeutig)."}</p><p>${esc("ESPN-Verletzungen (unvollständig, nicht im Modell) – " + g.h + ": " + (S.snapInj[g.h] || "keine Angabe") + " | " + g.a + ": " + (S.snapInj[g.a] || "keine Angabe"))}</p>`, { id: "wx", open: true })}
-  ${fold("Modell und Hinweise", `<p>Elo-Ratings (live aus nflverse-Ergebnissen berechnet), Heimvorteil 1,9 Punkte, 25 Elo je Punkt, Standardabweichung 13,5 Punkte mit Key-Number-Korrektur. Ruhetage, Dach, Divisionsspiel, Wind, Temperatur und Regen fließen in Spread bzw. Total ein.</p><ul>${r.warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`)}`;
+  ${fold("Modell und Hinweise", `<p>Elo-Ratings (live aus nflverse-Ergebnissen berechnet), Heimvorteil 1,9 Punkte, 25 Elo je Punkt, Standardabweichung 13,5 Punkte mit Key-Number-Korrektur. Ruhetage, Dach, Divisionsspiel, Wind, Temperatur, Regen, Netto-EPA und QB-Status fließen in Spread bzw. Total ein. Der Total kommt aus den Saisonschnitten beider Teams (zum Ligaschnitt geschrumpft).</p><p><b>Marktschrumpfung:</b> Ein Backtest über 2050 NFL-Spiele (2019–2026) zeigt, dass das Elo-Modell dem Marktspread nichts hinzufügt (Gewicht −0,02 ± 0,09) und der Total aus Teamdaten ebenfalls nicht (−0,09 ± 0,10). Deshalb zählt das Modell bei Spread nur zu 20 % und beim Total zu 10 %, der Rest ist die Marktlinie. Weicht das reine Modell um mehr als 3 Punkte (Spread) bzw. 4 Punkte (Total) ab, steht hier eine Warnung; Edges über 10 % werden auf 10 % gedeckelt. Ohne Marktlinie gilt das reine Modell.</p><ul>${r.warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`)}`;
 }
 function selRow(rows = topRows().filter((r) => r.g.ts.slice(0, 10) >= S.today)) { const gid = S.route.arg !== "" ? Number(S.route.arg) : null; return rows.find((x) => x.g.id === gid) || rows.find((x) => x.g.sp === "fb" && x.g.comp === "DFB") || rows[0]; }
 function viewSpiel() {

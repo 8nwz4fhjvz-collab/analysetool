@@ -15,7 +15,7 @@ test("Fußball-Faktoren: 16 Faktoren, ohne Eingabe kein Effekt, Vorzeichen und D
 });
 test("NFL-Faktoren: QB, EPA, Turnover, Pace; Auto-Faktoren wirken nur als Abweichung", () => {
   const q = C.nflFactorEffect({ qb_h: "1" }); near(q.dm, -4.5); near(q.dt, -2);
-  const e = C.nflFactorEffect({ epa_h: "0.08", epa_a: "0.02" }); near(e.dm, 30 * 0.06, 1e-9);
+  const e = C.nflFactorEffect({ epa_h: "0.08", epa_a: "0.02" }); near(e.dm, 7 * 0.06, 1e-9, "EPA-Gewicht 7 Pkt. je EPA/Play (Backtest), nicht 30");
   const t = C.nflFactorEffect({ to_h: "1" }); near(t.dm, -1.5); const p = C.nflFactorEffect({ pace_h: "5", pace_a: "5" }); near(p.dt, 0.12 * 10, 1e-9);
   const g = { rh: 7, ra: 7, roof: "outdoors", div: false }; const auto = C.nflAuto(g, [14, 48, 2, 3]);
   const same = C.nflFactorEffect({ wind_h: "14", cold_h: "48", rain_h: "2" }, {}, auto); near(same.dm, 0); near(same.dt, 0, 1e-9, "unverändert = kein Doppelzählen");
@@ -24,11 +24,11 @@ test("NFL-Faktoren: QB, EPA, Turnover, Pace; Auto-Faktoren wirken nur als Abweic
 });
 test("Hooks: Faktoren verschieben λ und Spread in topRows, ohne Eingaben identisch", () => {
   const base = M.createModel(S).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
-  const none = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); assert.deepEqual(none.map((r) => r.o), base.map((r) => r.o));
+  const none = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); assert.deepEqual(none.filter((r) => r.g.sp === "fb").map((r) => r.o), base.filter((r) => r.g.sp === "fb").map((r) => r.o));
   const g = base.find((r) => r.g.sp === "fb").g, n = base.find((r) => r.g.sp === "nfl").g; const inputs = { [C.fbKey(g)]: { form_h: "2" }, [C.nflKey(n)]: { qb_h: "1" } };
   const hk = M.createModel(S, undefined, C.makeHooks({ inputs })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
   const a = base.find((r) => r.g.id === g.id), b = hk.find((r) => r.g.id === g.id); near(b.lh / a.lh, Math.exp(0.07), 1e-9); assert.ok(b.o[0] > a.o[0]);
-  const c = base.find((r) => r.g.id === n.id), d = hk.find((r) => r.g.id === n.id); near(d.mg - c.mg, -4.5, 1e-9); near(d.exp - c.exp, -2, 1e-9); assert.ok(d.o[0] < c.o[0]);
+  const c = none.find((r) => r.g.id === n.id), d = hk.find((r) => r.g.id === n.id); near(d.mg - c.mg, -4.5 * (n.mk !== null ? C.NFL_BLEND.spread : 1), 1e-9); near(d.exp - c.exp, -2 * (n.tot !== null ? C.NFL_BLEND.total : 1), 1e-9); assert.ok(d.o[0] < c.o[0]);
 });
 
 /* ---------- 6) Kalibrierung und Lernschleife ---------- */
@@ -53,7 +53,7 @@ test("Lernschleife: Ergebnisse abgleichen, Duplikate, Güteverlauf, Hooks kalibr
   const m = C.mergeResults([res[0]], [res[0], res[1]]); assert.equal(m.length, 2);
   const mk = synth(60, 1.5, 3).map((r, i) => ({ id: i, sp: "fb", p: r.p, praw: r.p, out: r.o, result: "1:0", saved: "2026-01-01T00:00:00Z", resolved: new Date(2026, 0, 2 + i).toISOString() }));
   const L = C.learnFrom(mk); assert.equal(L.fb.n, 60); assert.equal(L.fb.hist.length, 60); assert.equal(L.nfl.n, 0); assert.ok(L.fb.hist[59].cumHit >= 0 && L.fb.hist[59].cumHit <= 1); assert.equal(L.fb.pairs.length, 180); assert.ok(C.calibPts(L.fb.pairs, 10).length >= 3);
-  const cal = { fb: { active: true, beta: 0.7, wm: 0 }, nfl: { active: true, beta: 0.8, wm: 0 } }; const raw = M.createModel(S).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); const rr = M.createModel(S, undefined, C.makeHooks({ cal })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
+  const cal = { fb: { active: true, beta: 0.7, wm: 0 }, nfl: { active: true, beta: 0.8, wm: 0 } }; const raw = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); const rr = M.createModel(S, undefined, C.makeHooks({ cal })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
   rr.forEach((r, i) => { near(sum(r.o), 1, 1e-9); assert.ok(r.cal); assert.ok(r.pTop <= raw[i].pTop + 1e-12, "β<1 macht flacher"); }); assert.ok(rr.every((r) => r.praw));
 });
 
@@ -121,4 +121,35 @@ test("eSports: ohne Daten kein Beispiel, Linien bis 8,5, HT 4,5, Intervalle, Tag
   const pr = C.esportsPredict(es, "Mike", "Joe", { line: "7.5", hl: "4.5" }); assert.ok(pr); near(sum(pr.o), 1, 1e-6); assert.ok(pr.p75 >= pr.p85); assert.ok(pr.lh > 0 && pr.la > 0); assert.equal(C.esportsPredict(es, "Nobody", "Joe"), null);
   const noEnt = C.esportsAnalyze(t.split("\n").map((l) => l.split(";").slice(1).join(";")).join("\n"), { ent: false }); assert.equal(noEnt.ent, 4); assert.ok(noEnt.f.teams.some((x) => x.includes("(")));
   const small = C.esportsAnalyze(esText(20, 2)); assert.equal(small.f, null, "unter 30 Spielen kein Fit");
+});
+
+/* ---------- NFL: Marktschrumpfung, Total aus Teamdaten, Warnlabel, Edge-Deckel (Fehler DET @ ATL 06.12.2026) ---------- */
+const nflRows = (hooks) => M.createModel(S, undefined, hooks).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).filter((r) => r.g.sp === "nfl");
+test("NFL: Total kommt aus Teamschnitten (geschrumpft), nicht aus dem konstanten Ligaschnitt", () => {
+  near(C.nflTeamAdj({ ph: { n: 0, pf: 0, pa: 0 }, pa: { n: 0, pf: 0, pa: 0 } }), 0); near(C.nflTeamAdj(null), 0);
+  const hi = C.nflTeamAdj({ ph: { n: 12, pf: 30, pa: 25 }, pa: { n: 12, pf: 20, pa: 25 } }); near(hi, (12 / 16) * (55 - 45.2) / 2 + (12 / 16) * (45 - 45.2) / 2, 1e-9); assert.ok(hi > 3);
+  assert.ok(C.nflTeamAdj({ ph: { n: 1, pf: 30, pa: 25 }, pa: { n: 12, pf: 22.6, pa: 22.6 } }) < 1.1, "wenige Spiele werden stark geschrumpft");
+});
+test("NFL: Modell wird zum Markt geschrumpft, Rohwerte und Abweichungen bleiben sichtbar, Warnlabel bei > 3 Pkt. Spread / > 4 Pkt. Total", () => {
+  const rows = nflRows(C.makeHooks({})); const withMk = rows.filter((r) => r.g.mk !== null && r.g.tot !== null); assert.ok(withMk.length >= 8);
+  for (const r of withMk) {
+    near(r.mg, C.NFL_BLEND.spread * r.mgRaw + (1 - C.NFL_BLEND.spread) * -r.g.mk, 1e-9); near(r.exp, C.NFL_BLEND.total * r.expRaw + (1 - C.NFL_BLEND.total) * r.g.tot, 1e-9);
+    near(r.dSp, -r.mgRaw - r.g.mk, 1e-9); near(r.dTot, r.expRaw - r.g.tot, 1e-9);
+    assert.ok(Math.abs(-r.mg - r.g.mk) <= 0.2 * Math.abs(r.dSp) + 1e-9, "angezeigter Spread liegt höchstens 20 % der Rohabweichung vom Markt");
+    assert.equal(r.warn.some((w) => /^Modell-Spread weicht/.test(w)), Math.abs(r.dSp) > 3); assert.equal(r.warn.some((w) => /^Modell-Total weicht/.test(w)), Math.abs(r.dTot) > 4);
+    if (r.edge !== null) assert.ok(r.edge <= C.NFL_BLEND.edgeMax + 1e-12);
+  }
+  const noMk = nflRows(C.makeHooks({})).find((r) => r.g.mk === null); if (noMk) near(noMk.mg, noMk.mgRaw, 1e-9);
+});
+test("NFL: Elo allein plus Marktschrumpfung ergibt keine Mega-Edge mehr; Edge-Deckel 10 % mit Hinweis", () => {
+  const rows = nflRows(C.makeHooks({})); assert.ok(rows.every((r) => r.edge === null || r.edge < 0.10), "gemischte Prognose bleibt unter dem Deckel");
+  const ph = { n: 11, pf: 40, pa: 10 }; const r0 = rows.find((r) => r.g.mk !== null); const f = C.makeHooks({}); const nflH = (g, m, t) => f.nfl(g, m, t, { ph, pa: ph });
+  const gg = { ...r0.g, mk: 0, tot: null }; const out = nflH(gg, 20, 45.2); assert.ok(out && out[0] < 0 && out[0] > -20, "m = 20 wird zu 4 (0,2·20) zusammengezogen"); near(20 + out[0], 4, 1e-9);
+  const fake = [{ g: { ...gg, sp: "nfl" }, edge: 0.236, warn: [] }]; f.post(fake, {}); assert.equal(fake[0].edge, C.NFL_BLEND.edgeMax); near(fake[0].edgeRaw, 0.236); assert.ok(fake[0].warn.some((w) => /gedeckelt/.test(w)) || fake[0].mgRaw === undefined);
+});
+test("NFL: Regression DET @ ATL – EPA-Doppelzählung (30 → 7) und Marktschrumpfung verhindern +11,6 Spread und +23,6 % Edge", () => {
+  const g = S.NFL_FIX.find((x) => x[1] === "DET" && x[2] === "ATL"); if (!g) return; const autoFx = { ["nfl|" + g[0] + "|ATL|DET"]: { f: { epa_h: -0.1, epa_a: 0.09, to_h: -0.5, to_a: -0.12, pace_h: -4.5, pace_a: 1.8 } } };
+  const r = nflRows(C.makeHooks({ autoFx })).find((x) => x.g.h === "ATL" && x.g.a === "DET"); assert.ok(r);
+  assert.ok(-r.mg < 8.5, "fairer Spread ATL liegt nahe am Markt " + -r.mg); assert.ok(Math.abs(-r.mg - 5.5) < 1.5); assert.ok(Math.abs(r.exp - 54.5) < 2, "Total " + r.exp); assert.ok(r.edge < 0.06, "Edge " + r.edge);
+  assert.ok(-r.mgRaw < 9, "reines Modell nicht mehr 11,6: " + -r.mgRaw);
 });

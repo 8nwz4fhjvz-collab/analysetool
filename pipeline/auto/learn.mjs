@@ -53,7 +53,7 @@ const calState = { fb: prevLearn.cal && prevLearn.cal.fb, nfl: prevLearn.cal && 
 const inj = C.injectAutoOdds(snap.FB_FIX, auto.fb); const data = { ...snap, FB_FIX: inj.fix };
 const cap = {}; const wxOf = (g) => (snap.NFL_WX ? snap.NFL_WX[g.ts + "|" + g.h] || null : null);
 const base = C.makeHooks({ factors: { fb: {}, nfl: {} }, inputs: {}, cal: calState, wxOf, factorsOn: true, autoFx, learned: learnedW });
-const hooks = { fb: base.fb, nfl: (g, m, t) => { cap[C.nflKey(g)] = { m, t }; return base.nfl(g, m, t); }, post: base.post };
+const hooks = { fb: base.fb, nfl: (g, m, t, x) => { cap[C.nflKey(g)] = { m, t: t + C.nflTeamAdj(x) }; return base.nfl(g, m, t, x); }, post: base.post };
 const model = M.createModel(data, undefined, hooks); model.NFL_WX_ = snap.NFL_WX;
 const rows = model.topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
 const oddsSrc = (g) => inj.src[g.ts + "|" + g.h + "|" + g.a] || "football-data";

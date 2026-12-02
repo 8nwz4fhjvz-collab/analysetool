@@ -1,4 +1,5 @@
-// GENERIERT von tools/extract_model.mjs aus der Canvas-Quelle (current.tsx). Nicht von Hand ändern.
+// Ursprünglich von tools/extract_model.mjs aus der Canvas-Quelle (current.tsx) erzeugt. Seit 02.12.2026 zwei NFL-Korrekturen von Hand (Backtest: tools/nfl_backtest.mjs, nicht wieder mit extract_model überschreiben):
+// (1) EPA-Gewicht 30 -> 7 (siehe NFF), (2) HK.nfl bekommt die Saisonschnitte beider Teams als 4. Argument (Total aus Teamdaten, Marktschrumpfung in calc.js).
 const D = (x, d = 1) => isFinite(x) ? x.toFixed(d).replace(".", ",") : "\u2013";
 const P = (x, d = 1) => isFinite(x) ? D(x * 100, d) + " %" : "\u2013";
 const SG = (x, d = 1) => (x > 0 ? "+" : "") + D(x, d);
@@ -628,7 +629,7 @@ const NFF = [
   { id: "trav", label: "Reise/Zeitzonen (0\u20133)", wm: -0.4, wt: 0, dh: "0", da: "0", tr: (v) => clamp(v, 0, 3), ev: "Prior" },
   { id: "form", label: "Form/Momentum (\u22122 \u2026 +2)", wm: 0.3, wt: 0, dh: "0", da: "0", tr: (v) => clamp(v, -2, 2), ev: "Prior (Momentum kaum messbar)" },
   { id: "mot", label: "Motivation/Playoff-Situation (\u22122 \u2026 +2)", wm: 0.5, wt: 0, dh: "0", da: "0", tr: (v) => clamp(v, -2, 2), ev: "Prior" },
-  { id: "epa", label: "Netto-EPA/Play (Off \u2212 Def) des Teams, z. B. 0,08", wm: 30, wt: 0, dh: "0", da: "0", tr: (v) => clamp(v, -0.3, 0.3), ev: "Prior (Faustregel, geschrumpft)" },
+  { id: "epa", label: "Netto-EPA/Play (Off \u2212 Def) des Teams, z. B. 0,08", wm: 7, wt: 0, dh: "0", da: "0", tr: (v) => clamp(v, -0.3, 0.3), ev: "Backtest nflverse 2019\u201326 (1411 Spiele): 6,9 \xB1 2,3 Pkt. je EPA/Play zusätzlich zum Elo; 30 war 4\xD7 zu hoch (doppelte Zählung)" },
   { id: "sr", label: "Success-Rate-Differenz in %-Punkten (Off \u2212 Def)", wm: 0.1, wt: 0, dh: "0", da: "0", tr: (v) => clamp(v, -15, 15), ev: "Prior" },
   { id: "to", label: "Turnover-Gl\xFCck: TO-Differenz/Spiel \xFCber Erwartung (Regression)", wm: -1.5, wt: 0, dh: "0", da: "0", tr: (v) => clamp(v, -2, 2), ev: "Prior (Turnover regressieren stark)" },
   { id: "pace", label: "Pace: Plays/Spiel minus Liga (ca. 63)", wm: 0, wt: 0.12, dh: "0", da: "0", tr: (v) => clamp(v, -10, 10), ev: "Prior" },
@@ -770,7 +771,7 @@ export function createModel(data, nowIso, hooks) {
         let m = (ph.elo - pa.elo) / epp + hfa + (fOn ? 0.05 * (clamp(g.rh - 7, -7, 7) - clamp(g.ra - 7, -7, 7)) : 0);
         let t = avgT + (fOn ? (g.roof === "dome" || g.roof === "closed" ? 2.8 : 0) - (g.div ? 1 : 0) + wxT(g) : 0);
         if (HK.nfl) {
-          const f = HK.nfl(g, m, t);
+          const f = HK.nfl(g, m, t, { ph, pa });
           if (f) {
             m += f[0];
             t += f[1];
