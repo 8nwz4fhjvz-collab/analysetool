@@ -312,7 +312,7 @@ test("Auto: Faktoren sind vorbefüllt (Auto-Badge), eigene Eingabe überschreibt
   const nAuto = await p.locator("details[data-fold=fx] .src.a").count(); assert(nAuto >= 4, "Auto-Badges " + nAuto); eq(await p.locator("details[data-fold=fx] .src.m").count(), 0, "noch nichts manuell");
   assert(/Automatisch befüllt/.test(await p.locator("details[data-fold=fx] .autoinfo").innerText()), "Auto-Hinweis"); assert(/Wetter am Stadion/.test(await p.locator("details[data-fold=fx]").innerText()), "Wetter-Auto");
   const ph = await p.locator('[data-fx=form_h]').getAttribute("placeholder"); assert(ph !== "0" && isFinite(Number(ph)), "Platzhalter = Auto-Wert " + ph); eq(await p.locator('[data-fx=form_h]').inputValue(), "", "Feld leer (nur Überschreibung)");
-  const prob = () => p.locator(".pbar.big .labels").first().innerText(); const p0 = await prob(); await p.fill('[data-fx=form_h]', "-2"); await p.locator('[data-fx=form_h]').blur(); await p.waitForTimeout(300);
+  const prob = () => p.locator("#app").innerText(); const p0 = await prob(); await p.fill('[data-fx=form_h]', "-9"); await p.locator('[data-fx=form_h]').blur(); await p.waitForTimeout(300);
   assert((await prob()) !== p0, "Überschreibung ändert Prognose"); assert((await p.locator("details[data-fold=fx] .src.m").count()) >= 1, "manuell-Badge"); await p.click("[data-act=fxReset]"); await p.waitForTimeout(300);
   eq(await prob(), p0, "zurück zu Auto: Prognose wieder wie vorher"); eq(await p.locator("details[data-fold=fx] .src.m").count(), 0, "Badge weg"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });

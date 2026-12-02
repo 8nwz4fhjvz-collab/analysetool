@@ -2,3 +2,6 @@
 
 ## 1.3.0 – NFL-Teamvergleich (02.12.2026, 23:50 Uhr MEZ): FERTIG
 pipeline/nfl_team.py (games.csv, stats_team_week, play_by_play) → auto.json › nflTeam; js/nflcmp.js + Block „Teamvergleich“ in app.js; Tests: tests/unit/nflcmp.test.mjs, 3 E2E-Tests; Screenshots screens/63_–65_ (hell/dunkel).
+
+## 1.4.0 – Perfektionierung (02.12.2026): Etappe 2a Fußball-Marktgewicht
+Backtest: bestes Modellgewicht 0 % (n 14.074); Anzeige mit 10 % Modell. blendEval/blendFb in calc.js, tools/fb_blend_backtest.mjs, UI „Roh/Mix“, Tests (unit 59, E2E 41).

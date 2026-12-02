@@ -24,7 +24,7 @@ test("NFL-Faktoren: QB, EPA, Turnover, Pace; Auto-Faktoren wirken nur als Abweic
 });
 test("Hooks: Faktoren verschieben λ und Spread in topRows, ohne Eingaben identisch", () => {
   const base = M.createModel(S).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
-  const none = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); assert.deepEqual(none.filter((r) => r.g.sp === "fb").map((r) => r.o), base.filter((r) => r.g.sp === "fb").map((r) => r.o));
+  const none = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); assert.deepEqual(none.filter((r) => r.g.sp === "fb" && !r.g.odds).map((r) => r.o), base.filter((r) => r.g.sp === "fb" && !r.g.odds).map((r) => r.o), "ohne Quote bleibt das reine Modell");
   const g = base.find((r) => r.g.sp === "fb").g, n = base.find((r) => r.g.sp === "nfl").g; const inputs = { [C.fbKey(g)]: { form_h: "2" }, [C.nflKey(n)]: { qb_h: "1" } };
   const hk = M.createModel(S, undefined, C.makeHooks({ inputs })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
   const a = base.find((r) => r.g.id === g.id), b = hk.find((r) => r.g.id === g.id); near(b.lh / a.lh, Math.exp(0.07), 1e-9); assert.ok(b.o[0] > a.o[0]);
@@ -54,7 +54,7 @@ test("Lernschleife: Ergebnisse abgleichen, Duplikate, Güteverlauf, Hooks kalibr
   const mk = synth(60, 1.5, 3).map((r, i) => ({ id: i, sp: "fb", p: r.p, praw: r.p, out: r.o, result: "1:0", saved: "2026-01-01T00:00:00Z", resolved: new Date(2026, 0, 2 + i).toISOString() }));
   const L = C.learnFrom(mk); assert.equal(L.fb.n, 60); assert.equal(L.fb.hist.length, 60); assert.equal(L.nfl.n, 0); assert.ok(L.fb.hist[59].cumHit >= 0 && L.fb.hist[59].cumHit <= 1); assert.equal(L.fb.pairs.length, 180); assert.ok(C.calibPts(L.fb.pairs, 10).length >= 3);
   const cal = { fb: { active: true, beta: 0.7, wm: 0 }, nfl: { active: true, beta: 0.8, wm: 0 } }; const raw = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); const rr = M.createModel(S, undefined, C.makeHooks({ cal })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
-  rr.forEach((r, i) => { near(sum(r.o), 1, 1e-9); assert.ok(r.cal); assert.ok(r.pTop <= raw[i].pTop + 1e-12, "β<1 macht flacher"); }); assert.ok(rr.every((r) => r.praw));
+  rr.forEach((r, i) => { near(sum(r.o), 1, 1e-9); assert.ok(r.cal); assert.ok(r.blend || r.pTop <= raw[i].pTop + 1e-12, "β<1 macht flacher"); }); assert.ok(rr.every((r) => r.praw));
 });
 
 /* ---------- 3) Handicap, Team-Totals ---------- */
@@ -152,4 +152,16 @@ test("NFL: Regression DET @ ATL – EPA-Doppelzählung (30 → 7) und Marktschru
   const r = nflRows(C.makeHooks({ autoFx })).find((x) => x.g.h === "ATL" && x.g.a === "DET"); assert.ok(r);
   assert.ok(-r.mg < 8.5, "fairer Spread ATL liegt nahe am Markt " + -r.mg); assert.ok(Math.abs(-r.mg - 5.5) < 1.5); assert.ok(Math.abs(r.exp - 54.5) < 2, "Total " + r.exp); assert.ok(r.edge < 0.06, "Edge " + r.edge);
   assert.ok(-r.mgRaw < 9, "reines Modell nicht mehr 11,6: " + -r.mgRaw);
+});
+
+/* ---------- Fußball: Marktgewicht aus dem Backtest ---------- */
+test("Fußball: Mischung Modell/Markt – Log-Loss-Kurve, Bootstrap deterministisch, Gewicht 0,1 bei Quote, reines Modell ohne Quote", () => {
+  const rows = []; let seed = 3; const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
+  for (let i = 0; i < 600; i++) { const q = [0.45, 0.27, 0.28].map((x) => x * (0.7 + 0.6 * rnd())); const t = q.reduce((a, b) => a + b, 0); const mk = q.map((x) => x / t); const o = rnd() < mk[0] ? 0 : rnd() < mk[1] / (mk[1] + mk[2]) ? 1 : 2; const noisy = mk.map((x) => x * (0.5 + rnd())); const tn = noisy.reduce((a, b) => a + b, 0); rows.push({ p: noisy.map((x) => x / tn), o, odds: mk.map((x) => 1 / (x * 1.05)) }); }
+  const a = C.blendEval(rows), b = C.blendEval(rows); assert.deepEqual(a, b, "deterministisch"); assert.equal(a.curve.length, 21); assert.ok(a.wBest <= 0.3, "verrauschtes Modell verdient wenig Gewicht " + a.wBest); assert.ok(a.llMarket < a.llModel); assert.ok(a.ci[0] <= a.wBest && a.wBest <= a.ci[1]);
+  assert.equal(C.blendEval(rows.slice(0, 50)), null, "zu wenige Spiele");
+  const p = [0.6, 0.25, 0.15], mk = [0.4, 0.3, 0.3]; const q = C.blendFb(p, mk); near(q.reduce((x, y) => x + y, 0), 1, 1e-12); near(q[0], 0.1 * 0.6 + 0.9 * 0.4, 1e-12); assert.equal(C.FB_BLEND.w, 0.1);
+  const g = S.FB_FIX.find((f) => f[4]); if (!g) return; const key = (r) => r.g.ts + "|" + r.g.h + "|" + r.g.a;
+  const bl = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).filter((r) => r.g.sp === "fb" && r.g.odds); const pure = M.createModel(S).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); const pm = new Map(pure.map((r) => [key(r), r]));
+  assert.ok(bl.length >= 3); for (const r of bl) { const m = M.devigProp(r.g.odds); const p0 = pm.get(key(r)).o; assert.equal(r.blend, 0.1); for (let i = 0; i < 3; i++) near(r.o[i], 0.1 * p0[i] + 0.9 * m[i], 1e-9); near(r.praw[0], p0[0], 1e-9, "roh bleibt für das Log"); assert.ok(Math.abs(r.edge) < 0.12, "Edge nach Mischung klein " + r.edge); assert.ok(r.edge <= pm.get(key(r)).edge + 1e-9, "Mischung kann die beste Edge nur senken (konvex)"); }
 });

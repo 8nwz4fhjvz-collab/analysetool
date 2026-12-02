@@ -9,7 +9,7 @@ import { createTools } from "./tools.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.3.0";
+const APP_VERSION = "1.4.0";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -171,13 +171,15 @@ function detailFb(g, hk, ak, cmp, withOdds) {
   <div class="metrics"><div class="metric"><b>${P(o[bi], 0)}</b><span>Modell-Tipp</span><small>${esc(names[bi] === "Remis" ? "Remis" : "Sieg " + (bi === 0 ? m.fbNm(hk) : m.fbNm(ak)))}</small></div><div class="metric"><b>${D(lam.lh + lam.la, 2)}</b><span>Erwartete Tore</span><small>${D(lam.lh, 1)} : ${D(lam.la, 1)}</small></div><div class="metric"><b>${P(pO(2.5), 0)}</b><span>Über 2,5</span><small>fair ${odd(pO(2.5))}</small></div><div class="metric"><b>${P(btts, 0)}</b><span>Beide treffen</span><small>fair ${odd(btts)}</small></div></div>
   <button class="btn primary" data-act="savePred">Prognose speichern</button></section>
   <section class="sect" id="s-mk"><h2>Märkte</h2><div class="scroll-x"><table class="t"><thead><tr><th>Markt</th><th class="r">Wahrsch.</th><th class="r">Faire Quote</th></tr></thead><tbody>${o.map((p, i) => `<tr><td>${names[i]}</td><td class="r">${P(p)}</td><td class="r">${odd(p)}</td></tr>`).join("")}${mrows.map((r) => `<tr><td>${r[0]}</td><td class="r">${P(r[1])}</td><td class="r">${odd(r[1])}</td></tr>`).join("")}</tbody></table></div></section>
-  ${mk ? `<section class="sect"><h2>Modell gegen Markt</h2><div class="scroll-x"><table class="t"><thead><tr><th></th><th class="r">Quote</th><th class="r">Markt</th><th class="r">Modell</th><th class="r">Value</th></tr></thead><tbody>${[0, 1, 2].map((i) => { const v = o[i] * odds[i] - 1; return `<tr><td>${names[i]}</td><td class="r">${D(odds[i], 2)}</td><td class="r">${P(mk[i])}</td><td class="r">${P(o[i])}</td><td class="r">${pill(ampVal(v))}</td></tr>`; }).join("")}</tbody></table></div><p class="hint">Markt = Durchschnittsquote mehrerer Buchmacher (football-data.co.uk), Marge proportional entfernt.</p></section>` : ""}
+  ${mk ? `<section class="sect"><h2>Modell gegen Markt</h2><div class="scroll-x"><table class="t"><thead><tr><th></th><th class="r">Quote</th><th class="r">Markt</th><th class="r">Roh</th><th class="r">Mix</th><th class="r">Value</th></tr></thead><tbody>${[0, 1, 2].map((i) => { const v = o[i] * odds[i] - 1; return `<tr><td>${names[i]}</td><td class="r">${D(odds[i], 2)}</td><td class="r">${P(mk[i])}</td><td class="r">${P(o0[i])}</td><td class="r">${P(o[i])}</td><td class="r">${pill(ampVal(v))}</td></tr>`; }).join("")}</tbody></table></div><p class="hint">Markt = Quoten der Quelle, Marge proportional entfernt. Roh = reines Modell (Edge bis ${SG(Math.max(...o0.map((p, i) => p * odds[i] - 1)) * 100, 0)} %, ungeprüft). Mix = ${Math.round(C.FB_BLEND.w * 100)} % Modell + ${Math.round((1 - C.FB_BLEND.w) * 100)} % Markt: ${fbBlendTxt()} Value und Wahrscheinlichkeiten oben beruhen auf dem Mix.</p></section>` : ""}
   ${T.heatFold(gr)}
   ${T.fbExtras({ key: fkey, hn: m.fbNm(hk), an: m.fbNm(ak), gr, lam })}
   ${ov ? fold("Eigene Quoten eintragen", `<div class="fgrid">${field("Heim", `<input id="o1" inputmode="decimal" value="${ov[0]}" placeholder="z. B. 2,10">`)}${field("Remis", `<input id="o2" inputmode="decimal" value="${ov[1]}" placeholder="3,40">`)}${field("Gast", `<input id="o3" inputmode="decimal" value="${ov[2]}" placeholder="3,60">`)}</div><div class="row"><button class="btn primary grow" data-act="saveOdds">Quoten speichern</button><button class="btn grow" data-act="clearOdds">Entfernen</button></div><p class="hint">Gespeichert auf dem Gerät. Football-data.co.uk lässt sich nicht live abrufen; Quoten kommen aus dem Snapshot, einem CSV-Import (Mehr › Daten & Live) oder von dir.</p>`, { id: "odds" }) : ""}
   ${fold("Modell und Hinweise", `<p>${esc(lam.info)}</p>${warn.length ? `<ul>${warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`, { id: "info" })}`;
 }
 
+
+const fbBlendTxt = () => { const b = S.auto && S.auto.learn && S.auto.learn.backtest && S.auto.learn.backtest.blend; return b ? `Backtest ${b.n.toLocaleString("de-DE")} Spiele: bestes Modellgewicht ${Math.round(b.wBest * 100)} % (95 %-Intervall ${Math.round(b.ci[0] * 100)}–${Math.round(b.ci[1] * 100)} %), Log-Loss Modell ${D(b.llModel, 3)} gegen Markt ${D(b.llMarket, 3)}.` : "Der Backtest (14.000 Spiele) zeigt: gegen Pinnacle-Eröffnungsquoten bringt das Modell keine zusätzliche Information."; };
 /** Teamvergleich NFL (Anzeige): nflverse-Daten aus der Pipeline, Fallback Elo/Punkteschnitt aus dem Snapshot. r = Modellzeile des Spiels (oder null bei freier Paarung). */
 function nflCompare(g, r) {
   const au = S.auto && S.auto.auto; const nt = au && au.nflTeam ? au.nflTeam : null; const teams = NC.mergeTeams(nt, S.model.NFL_PRESETS);
