@@ -16,7 +16,7 @@ def get(url):
     return None
 fix = json.load(open(W + '/nfl_fix.json')); ex = json.load(open(W + '/nfl_extra.json'))
 wx = {}; geo = {}
-for t, away, home, mk, tot, ra, rh, roof, div in fix:
+for t, away, home, mk, tot, ra, rh, roof, div, *_ in fix:
     key = f'{t}|{home}'; info = ex['espn_info'].get(f'{home}|{away}')
     if roof in ('dome', 'closed'): log['skipped'].append([key, 'Dach geschlossen/Dome']); continue
     if roof not in ('outdoors',): log['skipped'].append([key, 'Dachstatus unbekannt (verschliessbares Dach)']); continue
