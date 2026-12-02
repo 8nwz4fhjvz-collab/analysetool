@@ -3,12 +3,13 @@ import { openStore } from "./store.js";
 import * as M from "./model.js";
 import * as LV from "./live.js";
 import * as C from "./calc.js";
+import * as NC from "./nflcmp.js";
 import { createTools } from "./tools.js";
 
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.2.1";
+const APP_VERSION = "1.3.0";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -176,6 +177,18 @@ function detailFb(g, hk, ak, cmp, withOdds) {
   ${ov ? fold("Eigene Quoten eintragen", `<div class="fgrid">${field("Heim", `<input id="o1" inputmode="decimal" value="${ov[0]}" placeholder="z. B. 2,10">`)}${field("Remis", `<input id="o2" inputmode="decimal" value="${ov[1]}" placeholder="3,40">`)}${field("Gast", `<input id="o3" inputmode="decimal" value="${ov[2]}" placeholder="3,60">`)}</div><div class="row"><button class="btn primary grow" data-act="saveOdds">Quoten speichern</button><button class="btn grow" data-act="clearOdds">Entfernen</button></div><p class="hint">Gespeichert auf dem Gerät. Football-data.co.uk lässt sich nicht live abrufen; Quoten kommen aus dem Snapshot, einem CSV-Import (Mehr › Daten & Live) oder von dir.</p>`, { id: "odds" }) : ""}
   ${fold("Modell und Hinweise", `<p>${esc(lam.info)}</p>${warn.length ? `<ul>${warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`, { id: "info" })}`;
 }
+
+/** Teamvergleich NFL (Anzeige): nflverse-Daten aus der Pipeline, Fallback Elo/Punkteschnitt aus dem Snapshot. r = Modellzeile des Spiels (oder null bei freier Paarung). */
+function nflCompare(g, r) {
+  const au = S.auto && S.auto.auto; const nt = au && au.nflTeam ? au.nflTeam : null; const teams = NC.mergeTeams(nt, S.model.NFL_PRESETS);
+  const cmp = NC.buildCompare(teams, g.h, g.a, r ? { rest: { h: +g.rh, a: +g.ra } } : {});
+  const af = r && au && au.nfl ? au.nfl[g.ts + "|" + g.h + "|" + g.a] : null; const qb = af && af.qb ? { h: af.qb.h, a: af.qb.a } : null;
+  const short = (k) => { const t = S.snapInj && S.snapInj[k]; return t ? t.replace(/^QB: [^;]*;? ?/, "").replace(/Doubtful/g, "Zweifelhaft").replace(/Questionable/g, "Fraglich") : null; };
+  const h2h = nt && nt.h2h ? NC.h2hSummary(nt.h2h[[g.h, g.a].sort().join("|")], g.h, g.a) : null;
+  const exp = r ? NC.expectedPoints({ mg: r.mg, exp: r.exp, mgRaw: r.mgRaw, expRaw: r.expRaw, mk: g.mk, tot: g.tot }) : null;
+  const meta = nt ? `Quelle: nflverse (Spielplan/Ergebnisse, Wochenstatistik, Play-by-Play), Saison ${nt.season}, ${nt.week} gespielte Wochen, Stand ${fmtDT(nt.generatedAt)} MEZ. Ränge unter 32 Teams (1 = beste); grün = Vorteil. ATS und Over/Under gegen die nflverse-Schlusslinien. Nur Anzeige, das Modell nutzt diese Werte nicht (außer Netto-EPA, Pace und Turnover wie bisher).` : "Teamdaten der Pipeline fehlen (offline oder noch nie geladen): angezeigt werden nur Elo und Punkteschnitt aus dem Snapshot.";
+  return fold("Teamvergleich" , NC.compareHtml(cmp, { names: { h: nfN(g.h), a: nfN(g.a) }, exp, qb, inj: r ? { h: short(g.h), a: short(g.a) } : null, h2h, meta }), { id: "cmp", open: true, tag: cmp.advA + " : " + cmp.advH + " Vorteile" });
+}
 function detailNfl(r) {
   const m = S.model; const g = r.g; const pm = M.marginPmf(r.mg, 13.5, true); const tp = M.totPmf(r.exp, 13); const cv = g.mk !== null ? M.cover(pm, g.mk) : null; const ln = g.tot !== null ? g.tot : 45.2; const ov = M.overT(tp, ln); const pOver = ov[0] / Math.max(1e-9, ov[0] + ov[2]);
   const hn = nfN(g.h), an = nfN(g.a); const wx = S.model.NFL_WX_[g.ts + "|" + g.h]; const sLine = g.mk !== null ? g.mk : 0;
@@ -188,6 +201,7 @@ function detailNfl(r) {
   <button class="btn primary" data-act="savePred">Prognose speichern</button></section>
   <section class="sect" id="s-bars"><h2>Margenverteilung</h2><div class="cols">${bars.map((b) => `<div class="col ${b.k + sLine > 0 ? "w" : b.k + sLine < 0 ? "l" : "p"}" style="height:${((b.p / mx) * 100).toFixed(1)}%" title="${b.k}"></div>`).join("")}</div><div class="axis"><span>${esc(an)} +24</span><span>0</span><span>${esc(hn)} +24</span></div>
   <div class="legend"><span><i class="c0" style="background:var(--accent)"></i>${esc(g.h)} deckt${g.mk !== null ? " " + SG(g.mk, 1) : ""}</span><span><i style="background:var(--teal)"></i>${esc(g.a)} deckt</span></div></section>
+  ${nflCompare(g, r)}
   ${T.nflExtras(r)}
   ${fold("Wetter und Verletzungen", `<p>${wx ? esc("Wetter (Open-Meteo, Prognose zum Anstoß): Wind " + D(wx[0], 0) + " mph, " + D(wx[1], 0) + " °F, " + ["kein Niederschlag", "leichter Niederschlag", "starker Niederschlag"][wx[2]] + ". Einfluss auf den Total: " + SG(m.wxT(g), 1) + " Pkt.") : g.roof === "dome" || g.roof === "closed" ? "Dach geschlossen/Dome: kein Wettereinfluss." : "Keine Wetterprognose vorhanden (Dachstatus offen oder Stadt nicht eindeutig)."}</p><p>${esc("ESPN-Verletzungen (unvollständig, nicht im Modell) – " + g.h + ": " + (S.snapInj[g.h] || "keine Angabe") + " | " + g.a + ": " + (S.snapInj[g.a] || "keine Angabe"))}</p>`, { id: "wx", open: true })}
   ${fold("Modell und Hinweise", `<p>Elo-Ratings (live aus nflverse-Ergebnissen berechnet), Heimvorteil 1,9 Punkte, 25 Elo je Punkt, Standardabweichung 13,5 Punkte mit Key-Number-Korrektur. Ruhetage, Dach, Divisionsspiel, Wind, Temperatur, Regen, Netto-EPA und QB-Status fließen in Spread bzw. Total ein. Der Total kommt aus den Saisonschnitten beider Teams (zum Ligaschnitt geschrumpft).</p><p><b>Marktschrumpfung:</b> Ein Backtest über 2050 NFL-Spiele (2019–2026) zeigt, dass das Elo-Modell dem Marktspread nichts hinzufügt (Gewicht −0,02 ± 0,09) und der Total aus Teamdaten ebenfalls nicht (−0,09 ± 0,10). Deshalb zählt das Modell bei Spread nur zu 20 % und beim Total zu 10 %, der Rest ist die Marktlinie. Weicht das reine Modell um mehr als 3 Punkte (Spread) bzw. 4 Punkte (Total) ab, steht hier eine Warnung; Edges über 10 % werden auf 10 % gedeckelt. Ohne Marktlinie gilt das reine Modell.</p><ul>${r.warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`)}`;
@@ -217,7 +231,7 @@ function viewNflFree() {
   setCur({ sp: "nfl", comp: "NFL", h: th.t, a: ta.t, ts: "", p: [p, 1 - p], names: [th.t, ta.t], hn: nfN(th.t), an: nfN(ta.t) });
   const opts = P0.map((x) => [x.t, nfN(x.t)]).sort((a, b) => (a[1] < b[1] ? -1 : 1));
   return `${header("Analyse", "Beliebige NFL-Paarung")}<div class="stack">${subnav("analyse")}<div class="panel"><div class="fgrid">${field("Heim", sel("f-nh", opts, u.nflH))}${field("Gast", sel("f-na", opts, u.nflA))}</div></div>
-  <section class="sect"><h2>${esc(nfN(ta.t) + " @ " + nfN(th.t))}</h2>${probBar([p, 1 - p], [nfN(th.t), nfN(ta.t)], true)}<div class="metrics"><div class="metric"><b>${SG(-mm, 1)}</b><span>Fairer Spread (${th.t})</span><small>Elo ${th.elo} gegen ${ta.elo}</small></div><div class="metric"><b>${D((th.pf + ta.pf + th.pa + ta.pa) / 2, 1)}</b><span>Erwarteter Total (Saisonschnitt)</span><small>ohne Wetter und Markt</small></div></div><button class="btn primary" data-act="savePred">Prognose speichern</button><p class="hint">Elo-Modell mit Heimvorteil 1,9 Punkten. Markt, Wetter und Ruhetage fließen nur in der Spielansicht ein.</p></section></div>`;
+  <section class="sect"><h2>${esc(nfN(ta.t) + " @ " + nfN(th.t))}</h2>${probBar([p, 1 - p], [nfN(th.t), nfN(ta.t)], true)}<div class="metrics"><div class="metric"><b>${SG(-mm, 1)}</b><span>Fairer Spread (${th.t})</span><small>Elo ${th.elo} gegen ${ta.elo}</small></div><div class="metric"><b>${D((th.pf + ta.pf + th.pa + ta.pa) / 2, 1)}</b><span>Erwarteter Total (Saisonschnitt)</span><small>ohne Wetter und Markt</small></div></div><button class="btn primary" data-act="savePred">Prognose speichern</button><p class="hint">Elo-Modell mit Heimvorteil 1,9 Punkten. Markt, Wetter und Ruhetage fließen nur in der Spielansicht ein.</p></section>${nflCompare({ h: th.t, a: ta.t, ts: "" }, null)}</div>`;
 }
 function viewTeams() {
   const m = S.model; const u = S.ui; let body;

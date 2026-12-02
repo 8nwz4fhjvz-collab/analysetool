@@ -380,6 +380,32 @@ test("Screenshots Automatik: iPhone-Viewport hell/dunkel (echte Pipeline-Daten v
 /* ============================ Lauf ============================ */
 const t0 = Date.now(); const launcher = useWebkit ? webkit : chromium;
 try { browser = await launcher.launch(); } catch (e) { console.error("Browser-Start fehlgeschlagen:", String(e.message).split("\n")[0]); process.exit(2); }
+/* ---------- NFL-Teamvergleich (1.3.0) ---------- */
+const atlId = (p) => p.evaluate(() => window.__app.S.model.GAMES.find((g) => g.sp === "nfl" && g.h === "ATL" && g.a === "DET").id);
+test("NFL-Teamvergleich DET @ ATL: Werte, Ränge, Vorteile, erwartete Teampunkte, H2H, QB – ohne Überlauf", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/analyse"); const id = await atlId(p); await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, id); await p.waitForSelector("details[data-fold=cmp] .cmp");
+  const t = await p.locator("details[data-fold=cmp]").innerText(); for (const re of [/Teamvergleich/, /Erwartete Teampunkte/, /Modell \(mit Markt gemischt\)/, /Markt \(aus Spread und Total\)/, /Punkte pro Spiel/, /Gegenpunkte/, /Punktedifferenz/, /Gesamtpunkte/, /letzte 5: 27,8/, /Heimspiele/, /Auswärtsspiele/, /ATS/, /Over–Under/, /Ruhetage/, /EPA\/Play/, /Success Rate/, /3rd-Down/, /Red-Zone/, /Sacks/, /Ballverluste/, /Turnover-Differenz/, /Strafen/, /Ballbesitz/, /Pass-Yards/, /Lauf-Yards/, /Direktvergleich/, /QB1 \(ESPN\)/, /Jared Goff/, /Penix/, /#\d+ von 32/, /nflverse/]) assert(new RegExp(re.source, "i").test(t), "fehlt: " + re);
+  assert(/29,4/.test(t) && /19,5/.test(t) && /8-3/.test(t) && /3-8/.test(t), "Werte DET/ATL");
+  assert(await p.locator(".cmp .cv.adv").count() >= 15, "Vorteilszeilen grün"); const hd = await p.locator(".cmp-head").innerText(); assert(/Detroit/.test(hd.split("\n")[0]) && /Atlanta/.test(hd), "Gast links, Heim rechts: " + hd);
+  const exp = await p.evaluate(() => { const r = [...document.querySelectorAll(".cmp-row")].find((x) => /Modell \(mit Markt/.test(x.innerText)); return r ? [...r.querySelectorAll(".cv b")].map((b) => parseFloat(b.textContent.replace(",", "."))) : null; }); assert(exp && exp[0] > exp[1] && exp[0] + exp[1] > 50 && exp[0] + exp[1] < 56, "erwartete Punkte " + exp);
+  const over = await p.evaluate(() => [...document.querySelectorAll(".cmp-row")].filter((r) => r.scrollWidth > r.clientWidth + 1).length); eq(over, 0, "Zeilen laufen über"); await noScroll(p, "Teamvergleich"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("NFL-Teamvergleich: ohne Pipeline-Daten nur Elo/Punkteschnitt mit Hinweis; freie NFL-Paarung zeigt den Vergleich", async () => {
+  const ctx = await newCtx(); const p = await open(ctx, AU, "#/analyse"); const id = await atlId(p); await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, id); await p.waitForSelector("details[data-fold=cmp] .cmp");
+  const t = await p.locator("details[data-fold=cmp]").innerText(); assert(/Teamdaten der Pipeline fehlen/.test(t) && /Elo-Rating/.test(t) && /Punkte pro Spiel/.test(t), "Fallback"); assert(!/EPA\/Play|Pass-Yards|Direktvergleich/.test(t), "nichts erfunden"); await noScroll(p, "Fallback");
+  await p.goto(BASE + AU + "#/analyse/nfl"); await p.waitForSelector("#f-nh"); await p.waitForSelector("details[data-fold=cmp] .cmp"); assert(/Erwartete Teampunkte|Punkte pro Spiel/.test(await p.locator("details[data-fold=cmp]").innerText()), "freie Paarung"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+  const c2 = await newCtx({ auto: true }); const q = await open(c2, AU, "#/analyse/nfl"); await q.waitForSelector("#f-nh"); const t2 = await q.locator("details[data-fold=cmp]").innerText(); assert(/Pass-Yards/.test(t2) && /Direktvergleich|Success Rate/.test(t2), "freie Paarung mit Auto"); await noScroll(q, "freie Paarung"); await c2.close();
+});
+test("Screenshots NFL-Teamvergleich: DET @ ATL, iPhone-Viewport hell/dunkel (Daten vom 02.12.2026)", async () => {
+  const sc = (p, sel, off = -20) => p.evaluate(([s, o]) => { const e = [...document.querySelectorAll(s)][0]; if (e) window.scrollTo(0, Math.max(0, e.getBoundingClientRect().top + window.scrollY + o)); }, [sel, off]);
+  for (const dark of [false, true]) {
+    const sfx = dark ? "dunkel" : "hell"; const ctx = await newCtx({ auto: true, dark }); const p = await open(ctx, AU, "#/analyse"); const id = await atlId(p); await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, id); await p.waitForSelector("details[data-fold=cmp] .cmp");
+    await sc(p, "details[data-fold=cmp]", -10); await shot(p, `63_nfl_teamvergleich_oben_${sfx}`);
+    await sc(p, ".cmp-grp:nth-of-type(4)", -40); await shot(p, `64_nfl_teamvergleich_offense_defense_${sfx}`);
+    await sc(p, ".cmp-grp:nth-of-type(7)", -40); await shot(p, `65_nfl_teamvergleich_turnover_qb_h2h_${sfx}`); await noScroll(p, "Screenshot " + sfx); await ctx.close();
+  }
+});
+
 ({ srv, url: BASE } = await serve(0));
 let fail = 0, skip = 0;
 for (const t of results) { if (only && !t.name.includes(only)) continue; const s = Date.now(); try { const r = await t.fn(); if (r === "skip") { skip++; console.log(`SKIP ${t.name}`); } else console.log(`PASS ${t.name} (${((Date.now() - s) / 1000).toFixed(1)} s)`); } catch (e) { fail++; console.log(`FAIL ${t.name}\n     ${String(e.message).split("\n")[0]}`); } }

@@ -19,6 +19,7 @@ Parameter an der Adresse: `?nolive` (kein Live-Abruf), `?nosw` (ohne Service Wor
 | `js/model.js` | Rechenkern (Dixon-Coles-Raster, NFL-Elo, Margen-/Totalverteilung, Marge entfernen, Quotenumrechnung). **Generiert** aus der Canvas-Page mit `node tools/extract_model.mjs` – dieselben Zahlen wie die Page |
 | `js/live.js` | Live-Abruf: reine Funktionen (Zeit, CSV, Zusammenführen, Elo, Wetter) plus `runLive()` |
 | `js/calc.js` | Rechenkern der Werkzeuge (getestet): Faktor-Wirkungen, Kalibrierung/Lernen, Abgleich, Handicap-/Team-Total-Tabellen, Live-Anpassung, Fit + Backtest + ROI, eSports-Auswertung |
+| `js/nflcmp.js` | NFL-Teamvergleich (rein, getestet): Zeilenkatalog, Ränge, Vorteil je Zeile, erwartete Teampunkte, Head-to-Head, HTML |
 | `js/auto.js` | Auto-Faktoren (rein, getestet): Form, Ruhetage, Reise, Tabelle/Motivation, H2H, Wetterklassen, FPL-Ausfälle, ESPN-Quoten, QB-Status, nflverse-Teamwerte |
 | `pipeline/` | Daten-Pipeline (Python 3 + Node ≥ 22): `run.sh` ruft Abruf → Dixon-Coles-Fit → Snapshot → `auto/run.mjs` (Faktoren, Ergebnisse, Stadionorte, eSports) → `auto/learn.mjs` (Prognose-Log, Lernen, Backtest/CLV) auf |
 | `js/tools.js` | Oberfläche und Zustand der Werkzeuge (Analyse › Werkzeuge) und der Zusatzabschnitte im Spieldetail |
@@ -82,8 +83,8 @@ Ohne GitHub: `bash pipeline/run.sh` per Cron auf einem Rechner und `data/`, `ind
 
 ## Tests
 ```bash
-npm run test:unit   # 52 Tests (node --test)
-npm run test:e2e    # 38 Tests, Headless-Chromium im iPhone-14-Profil, schreibt auch screens/*.png
+npm run test:unit   # 58 Tests (node --test)
+npm run test:e2e    # 41 Tests, Headless-Chromium im iPhone-14-Profil, schreibt auch screens/*.png
 ```
 Unit: Werkzeuge-Rechenkern (Faktoren, Kalibrierung auf synthetischen Daten mit bekannter Wahrheit, Abgleich, Heatmap-Summen, Live-Anpassung, Fit/Backtest, eSports), Rechenkern (Summen = 100 %, Referenzwerte der Canvas-Page, Elo, Entfernen der Marge, Umrechnung), Live-Pipeline gegen gespeicherte Rohdaten (identisch zur Python-Pipeline: 234 Fußballspiele, NFL-Elo-String), Ausfall einer Quelle, Store-Fallback, Manifest/Icons/iOS-Metatags/Service-Worker-Dateiliste.
 E2E: Start, Manifest + Icons, Service Worker + Offline-Start, Navigation, Karten, Ampeln, Filter, Analyse, Prognose-Log und Tracker mit Neustart (IndexedDB), Rechner, Dunkelmodus, Layout ohne Querscrollen, Live mit gemockten Quellen **und mit den echten Quellen**, CSV-/Snapshot-Import, Fallback-Speicher, Tageswechsel, Werkzeuge (Faktoren, Fit/Backtest/ROI, Heatmaps, Live-Anpassung, eSports, Lernschleife mit Export/Import), Screenshots.
@@ -109,3 +110,14 @@ Der Nutzer müsste bestätigen: welche Plattform; ob dafür ein Konto/Repository
 ## NFL-Modell: Marktschrumpfung (1.2.1)
 
 Auslöser: DET @ ATL zeigte Spread ATL +11,6 (Markt +5,5), Total 44,9 (Markt 54,5) und +23,6 % Edge. Ursachen: (1) Netto-EPA mit Gewicht 30 zählte Teamstärke zusätzlich zum Elo doppelt (−5,7 Pkt. allein), (2) der Total war der konstante Ligaschnitt 45,2 ohne Teamdaten. Backtest `node tools/nfl_backtest.mjs` (nflverse 2019–2026, 2050 Spiele): EPA-Gewicht ≈ 7 ± 2 statt 30; Elo bringt über dem Marktspread nichts (−0,02 ± 0,09), der Teamtotal über dem Markt-Total ebenfalls nicht (−0,09 ± 0,10). Daher: EPA-Gewicht 7, Total aus Teamschnitten (zum Ligaschnitt geschrumpft), Spread zu 20 % und Total zu 10 % Modell (Rest Marktlinie), Warnung bei > 3 Pkt. Spread / > 4 Pkt. Total Abweichung des reinen Modells, Edge-Deckel 10 %. Konstanten: `NFL_BLEND` in `js/calc.js`. Ohne Marktlinie gilt das reine Modell. `js/model.js` hat dafür zwei kleine Handänderungen (Kopfkommentar).
+
+## NFL-Teamvergleich (1.3.0)
+
+In der NFL-Spielansicht (Analyse › Spiel) und bei der freien Paarung (Analyse › NFL) steht der Block **Teamvergleich**: Gast links, Heim rechts, Vorteil grün, Rang „#n von 32“ je Wert. Alles kommt automatisch aus nflverse (`pipeline/nfl_team.py` → `data/auto.json › nflTeam`, alle 3 Stunden), nichts wird eingetragen:
+
+- **Aus `games.csv`**: Bilanz, Punkte/Gegenpunkte/Differenz/Gesamtpunkte (Saison und letzte 5), Heim-/Auswärts-Splits, ATS und Over/Under gegen die Schlusslinien, Form (letzte 5), Bye-Woche, Direktvergleich (letzte 6 Duelle).
+- **Aus `stats_team_week`**: Pass-/Lauf-/Gesamt-Yards (Offense und zugelassen), Ballverluste/-gewinne, Turnover-Differenz, Sacks (gemacht/hingenommen), Strafen und Strafyards.
+- **Aus `play_by_play`**: EPA/Play, Success Rate, 3rd-Down-Quote, Red-Zone-TD-Quote (je Offense und Defense) und Ballbesitzzeit.
+- **Aus dem Modell**: erwartete Teampunkte aus Spread und Total (Modell mit Markt gemischt, Markt-implizit, reines Modell). Ruhetage kommen aus dem Spielplan, QB-Status und Meldungen aus ESPN.
+- **Nicht verfügbar**: Pass-Rush-/Pass-Block-Raten (keine freie Quelle), Aufstellungen vor Anstoß. Ohne Pipeline-Daten (offline, nie geladen) zeigt die App nur Elo und Punkteschnitt aus dem Snapshot.
+- Der Block ist **nur Anzeige**: Die Modellmathematik (`NFL_BLEND`, Marktschrumpfung, EPA-Gewicht) bleibt unverändert.

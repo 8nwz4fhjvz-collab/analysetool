@@ -70,6 +70,9 @@ try:
     season = max(int(g['season']) for g in G if g['gameday'] <= (NOW + datetime.timedelta(days=60)).strftime('%Y-%m-%d'))
     open_w = sorted({int(g['week']) for g in G if int(g['season']) == season and g['game_type'] == 'REG' and g['home_score'] == ''})
     w0 = open_w[0] if open_w else 18
+    # Teamvergleich (Anzeige): Wochenstatistik je Team und Play-by-Play der laufenden Saison (nflverse-data Releases)
+    curl(f'https://github.com/nflverse/nflverse-data/releases/download/stats_team/stats_team_week_{season}.csv', f'{RAW}/nfl_stats_week.csv', 'csv', 'nflverse stats_team_week', 5000)
+    curl(f'https://github.com/nflverse/nflverse-data/releases/download/pbp/play_by_play_{season}.csv.gz', f'{RAW}/nfl_pbp.csv.gz', 'bin', 'nflverse play_by_play', 200000)
     for w in (w0 - 1, w0, w0 + 1):
         if 1 <= w <= 18: curl(f'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates={season}&seasontype=2&week={w}', f'{RAW}/espn_nfl_scoreboard_w{w}.json', 'json', 'ESPN NFL Scoreboard', 200)
     # Playoffs (seasontype 3), falls schon im Plan
