@@ -28,7 +28,7 @@ test("Hooks: Faktoren verschieben λ und Spread in topRows, ohne Eingaben identi
   const g = base.find((r) => r.g.sp === "fb").g, n = base.find((r) => r.g.sp === "nfl").g; const inputs = { [C.fbKey(g)]: { form_h: "2" }, [C.nflKey(n)]: { qb_h: "1" } };
   const hk = M.createModel(S, undefined, C.makeHooks({ inputs })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
   const a = base.find((r) => r.g.id === g.id), b = hk.find((r) => r.g.id === g.id); near(b.lh / a.lh, Math.exp(0.07), 1e-9); assert.ok(b.o[0] > a.o[0]);
-  const c = none.find((r) => r.g.id === n.id), d = hk.find((r) => r.g.id === n.id); near(d.mg - c.mg, -4.5 * (n.mk !== null ? C.NFL_BLEND.spread : 1), 1e-9); near(d.exp - c.exp, -2 * (n.tot !== null ? C.NFL_BLEND.total : 1), 1e-9); assert.ok(d.o[0] < c.o[0]);
+  const c = none.find((r) => r.g.id === n.id), d = hk.find((r) => r.g.id === n.id); near(d.mg - c.mg, -C.NFL_QB.spread, 1e-9, "Backup-QB: belegte 2 Pkt. nach der Marktmischung"); near(d.exp - c.exp, 0, 1e-9, "Total bei Backup-QB: kein belegter Effekt"); assert.ok(d.o[0] < c.o[0]);
 });
 
 /* ---------- 6) Kalibrierung und Lernschleife ---------- */
@@ -179,4 +179,17 @@ test("Kombi-Rechner: Quote = Produkt, Marge multipliziert sich, Eigen-Wahrschein
   const q = C.comboCalc([{ o: 2, p: 0.55 }, { o: 2, p: 0.55 }], 0.05); near(q.pOwn, 0.3025, 1e-12); near(q.ev, 0.3025 * 4 - 1, 1e-12);
   assert.equal(C.comboCalc([{ o: 2, p: 0.55 }, { o: 2 }]).pOwn, null, "unvollständig"); assert.equal(C.comboCalc([{ o: 1 }, { o: NaN }]), null, "ungültige Quoten"); assert.equal(C.comboCalc([]), null);
   assert.equal(C.comboCalc([{ o: 2 }, { o: 2 }, { o: 2 }, { o: 2 }]).warnN, true);
+});
+
+test("NFL: Wind wirkt nach der Marktmischung voll (−0,25 je mph über 8), Kälte/Regen nur als Hinweis; QB-Auto und Spiel-Typ-Labels", () => {
+  near(C.windAdj([8, 20, 0]), 0, 1e-12); near(C.windAdj([20, 20, 0]), -3, 1e-12); near(C.windAdj([5, 10, 2]), 0, 1e-12, "Kälte/Regen ohne Wirkung"); assert.equal(C.windAdj(null), 0);
+  const n = M.createModel(S).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).find((r) => r.g.sp === "nfl" && r.g.tot !== null && r.g.mk !== null); const g = n.g;
+  const wxs = (w) => M.createModel(S, undefined, C.makeHooks({ wxOf: () => w })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).find((r) => r.g.id === g.id);
+  const calm = wxs([4, 60, 0]), wind = wxs([18, 25, 1]); near(wind.exp - calm.exp, C.windAdj([18, 25, 1]), 1e-9, "Total −2,5 bei 18 mph"); near(wind.mg, calm.mg, 1e-12, "Spread unverändert");
+  assert.ok(wind.warn.some((w) => /^Wind 18 mph/.test(w)) && wind.warn.some((w) => /Kälte 25 °F: kein belegter Effekt/.test(w)), "Hinweise"); assert.ok(!calm.warn.some((w) => /^Wind|Kälte/.test(w)));
+  // Playoff-/Neutral-Labels aus dem Spieltyp
+  const S2 = { ...S, NFL_FIX: S.NFL_FIX.map((f, i) => (i === 0 ? [...f.slice(0, 9), "DIV*"] : f)) }; const r0 = M.createModel(S2, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).filter((r) => r.g.sp === "nfl");
+  const k = r0.find((r) => r.g.gt === "DIV"); assert.ok(k && k.g.neutral, "gt/neutral gelesen"); assert.ok(k.warn.some((w) => /K\.-o\.-Spiel \(Divisional\): kein Remis/.test(w)) && k.warn.some((w) => /Neutraler Platz/.test(w)));
+  assert.ok(r0.filter((r) => r.g.gt === "REG").every((r) => !r.warn.some((w) => /K\.-o\.-Spiel|Neutraler/.test(w))), "Hauptrunde ohne Label");
+  assert.ok(Math.abs(k.pTop + 0) <= 1 && k.pTop >= 0.5, "Sieg-Wahrscheinlichkeit ohne Remis"); 
 });

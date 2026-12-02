@@ -122,7 +122,7 @@ export function buildNfl(gamesCsv, espn, now = new Date()) {
     if (+g.season !== season || g.home_score !== "") continue; const e = espn.get(g.home_team + "|" + g.away_team); if (e && e.done) continue;
     const t = kick(g); if (!t) continue; const ts = berlinTs(t); if (!(ts >= win.from && ts < win.to)) continue;
     const sp = g.spread_line; const spv = sp === "" ? null : -parseFloat(sp);
-    fix.push([ts, g.away_team, g.home_team, spv === 0 ? 0 : spv, g.total_line ? parseFloat(g.total_line) : null, g.away_rest, g.home_rest, g.roof, g.div_game]);
+    fix.push([ts, g.away_team, g.home_team, spv === 0 ? 0 : spv, g.total_line ? parseFloat(g.total_line) : null, g.away_rest, g.home_rest, g.roof, g.div_game, (g.game_type || "REG") + (g.location === "Neutral" ? "*" : "")]);
   }
   fix.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
   const ppg = {};

@@ -54,7 +54,7 @@ for g in G:
     t = kick(g)
     if t is None or not (T0 <= t < T1): continue
     sp = g['spread_line']
-    fix.append([t.strftime('%Y-%m-%d %H:%M'), g['away_team'], g['home_team'], (-float(sp)) if sp else None, float(g['total_line']) if g['total_line'] else None, g['away_rest'], g['home_rest'], g['roof'], g['div_game']])
+    fix.append([t.strftime('%Y-%m-%d %H:%M'), g['away_team'], g['home_team'], (-float(sp)) if sp else None, float(g['total_line']) if g['total_line'] else None, g['away_rest'], g['home_rest'], g['roof'], g['div_game'], g['game_type'] + ('*' if g.get('location') == 'Neutral' else '')])
 fix.sort(key=lambda x: x[0])
 json.dump(fix, open(W + '/nfl_fix.json', 'w'))
 # NFL_UP = naechste Spielwoche (Heim,Gast,Heim-Spread,Total)

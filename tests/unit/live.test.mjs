@@ -25,6 +25,7 @@ test("Live-Lauf mit lokalen Rohdaten reproduziert den Snapshot (Fußball-Spielpl
 test("Live-Lauf: NFL-Elo, Spielplan, Verletzungen stimmen mit der Pipeline überein", async () => {
   const r = await L.liveUpdate({ fetchFn: localFetch(), snapshot: S, now: NOW, model: M }); const n = r.nfl; assert.ok(n);
   assert.equal(n.pre, S.NFL_PRE, "NFL_PRE (Elo:Spiele:PF:PA) identisch");
+  assert.ok(n.fix.every((f) => /^(REG|WC|DIV|CON|SB)\*?$/.test(f[9])), "Spieltyp (K.o./neutral) je NFL-Spiel: " + n.fix.map((f) => f[9]).join(","));
   assert.deepEqual(n.fix.map((f) => [f[0], f[1], f[2], f[3], f[4], f[7]]), S.NFL_FIX.map((f) => [f[0], f[1], f[2], f[3] === null ? null : f[3], f[4], f[7]]));
   assert.deepEqual(n.inj, S.NFL_INJ, "ESPN-Verletzungen identisch");
   assert.equal(n.lastRes, "2026-11-30");

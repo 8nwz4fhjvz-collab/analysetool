@@ -86,6 +86,13 @@ function outcome(g) {
   }
   return [h, d, a];
 }
+/** Ergebnismatrix auf vorgegebene 1X2-Wahrscheinlichkeiten t=[Heim,Remis,Gast] umgewichten (Zellen je Ausgang proportional, Summe bleibt 1).
+ *  So kommen 1X2, Über/Unter, BTTS, Handicap und Ergebnismatrix aus derselben Verteilung, auch wenn 1X2 mit dem Markt gemischt wurde. */
+function rescaleGrid(g, t) {
+  const o = outcome(g); const f = o.map((p, i) => (p > 1e-12 ? t[i] / p : 1));
+  const out = g.map((row, x) => row.map((v, y) => v * (x > y ? f[0] : x === y ? f[1] : f[2])));
+  const s = out.reduce((a, r) => a + r.reduce((b, v) => b + v, 0), 0); return out.map((r) => r.map((v) => v / s));
+}
 function overP(g, line) {
   let o = 0;
   for (let x = 0; x < g.length; x++) for (let y = 0; y < g.length; y++) if (x + y > line) o += g[x][y];
@@ -412,7 +419,7 @@ function parseResults(text, ent) {
   const ms = idxd.map((o, j) => ({ day: dated ? o.r.day : j / per * 7, h: o.r.h, a: o.r.a, hg: o.r.hg, ag: o.r.ag, odds: o.r.odds, hth: o.r.hth, hta: o.r.hta, hour: o.r.hour }));
   return { ms, bad, dated };
 }
-function fitDC(ms, half, k, refDay, iters) {
+function fitDC(ms, half, k, refDay, iters, hfFix) {
   const idx = {};
   const teams = [];
   for (const m of ms) for (const t of [m.h, m.a]) if (!(t in idx)) {
@@ -427,7 +434,7 @@ function fitDC(ms, half, k, refDay, iters) {
     wsum += w[i];
     goals += w[i] * (m.hg + m.ag);
   });
-  let base = goals / (2 * wsum) / 1.1, hf = 1.2;
+  let base = goals / (2 * wsum) / 1.1, hf = hfFix > 0 ? hfFix : 1.2;
   for (let it = 0; it < iters; it++) {
     const S = new Array(T).fill(0), E = new Array(T).fill(0), C = new Array(T).fill(0), F = new Array(T).fill(0);
     ms.forEach((m, i) => {
@@ -458,7 +465,7 @@ function fitDC(ms, half, k, refDay, iters) {
       hd += w[i] * base * att[h] * def[a];
     });
     base = nu / de;
-    hf = hn / hd;
+    hf = hfFix > 0 ? hfFix : hn / hd;
   }
   let best = 0, bl = -1e18;
   for (let r = -0.3; r <= 0.1001; r += 0.01) {
@@ -514,18 +521,18 @@ function eloProbs(R, h, a, avgT, hfa, gpe) {
   const gd = d / 100 * gpe;
   return outcome(grid(Math.max(0.15, (avgT + gd) / 2), Math.max(0.15, (avgT - gd) / 2), 0));
 }
-function backtest(ms, half, k, warm, block) {
+function backtest(ms, half, k, warm, block, hfFn) {
   const rows = [];
   const pel = footEloRun(ms, 20, 70, 0.6).pre;
   for (let b = warm; b < ms.length; b += block) {
-    const f = fitDC(ms.slice(0, b), half, k, ms[b].day, 40);
+    const f = fitDC(ms.slice(0, b), half, k, ms[b].day, 40, hfFn ? hfFn(b, ms[b].day) : 0);
     for (let i = b; i < Math.min(ms.length, b + block); i++) {
       const m = ms[i];
       if (!(m.h in f.idx) || !(m.a in f.idx)) continue;
       const [lh, la] = lambdasOf(f, m.h, m.a);
       const g = grid(lh, la, f.rho);
       const hasO = m.odds.length >= 3 && m.odds.slice(0, 3).every((x) => x > 1);
-      rows.push({ p: outcome(g), pe: pel[i], mk: hasO ? devigProp(m.odds.slice(0, 3)) : null, odds: hasO ? m.odds.slice(0, 3) : null, o: m.hg > m.ag ? 0 : m.hg === m.ag ? 1 : 2, over: m.hg + m.ag > 2.5 ? 1 : 0, pOver: overP(g, 2.5), day: m.day, h: m.h, a: m.a });
+      rows.push({ p: outcome(g), pe: pel[i], mk: hasO ? devigProp(m.odds.slice(0, 3)) : null, odds: hasO ? m.odds.slice(0, 3) : null, o: m.hg > m.ag ? 0 : m.hg === m.ag ? 1 : 2, over: m.hg + m.ag > 2.5 ? 1 : 0, pOver: overP(g, 2.5), day: m.day, h: m.h, a: m.a, lh, la, rho: f.rho, btts: m.hg > 0 && m.ag > 0 ? 1 : 0, hg: m.hg, ag: m.ag });
     }
   }
   return rows;
@@ -640,7 +647,7 @@ const NFF = [
   { id: "div", label: "Divisionsspiel (0/1)", wm: 0, wt: -1, one: true, dh: "0", da: "0", tr: (v) => clamp(v, 0, 1), ev: "Daten: \u22121,0 \xB1 0,6" },
   { id: "tempo", label: "Tempo-Erwartung (\u22122 \u2026 +2)", wm: 0, wt: 1.2, one: true, dh: "0", da: "0", tr: (v) => clamp(v, -2, 2), ev: "Prior" }
 ];
-export { D, P, SG, num, clamp, odd, decOfAm, amOfDec, pAm, isoOf, deDate, lineList, rng, gauss, erf, Phi, poisArr, grid, outcome, overP, bttsP, totDist, ahProb, devigProp, devigPower, devigShin, implied, KEY, marginPmf, totPmf, cover, overT, wilson, toDay, parseResults, fitDC, lambdasOf, runElo, ensWeights, evalBT, backtest, scoreOf, footEloRun, eloProbs, boot, mcFoot, FF, NFF };
+export { rescaleGrid, D, P, SG, num, clamp, odd, decOfAm, amOfDec, pAm, isoOf, deDate, lineList, rng, gauss, erf, Phi, poisArr, grid, outcome, overP, bttsP, totDist, ahProb, devigProp, devigPower, devigShin, implied, KEY, marginPmf, totPmf, cover, overT, wilson, toDay, parseResults, fitDC, lambdasOf, runElo, ensWeights, evalBT, backtest, scoreOf, footEloRun, eloProbs, boot, mcFoot, FF, NFF };
 export function createModel(data, nowIso, hooks) {
   const HK = hooks || {};
   const { FB_CMP, FB_LGS, FB_T, FB_FIX, NFL_FIX, NFL_NAMES, NFL_WX, NFL_INJ, NFL_PRE, COMP_NAME, CUP_COMPS } = data;
@@ -708,7 +715,7 @@ export function createModel(data, nowIso, hooks) {
       g.push({ id: id++, sp: "fb", ts: f[0], day: dayOf(f[0]), comp: f[1], h: f[2], a: f[3], odds: f[4] ? f[4].split("/").map(Number) : null, extra: f[5], mk: null, tot: null, rh: 0, ra: 0, roof: "", div: false });
     });
     NFL_FIX.forEach((f) => {
-      g.push({ id: id++, sp: "nfl", ts: f[0], day: dayOf(f[0]), comp: "NFL", h: f[2], a: f[1], odds: null, extra: "", mk: f[3], tot: f[4], rh: +f[6], ra: +f[5], roof: f[7], div: f[8] === "1" });
+      g.push({ id: id++, sp: "nfl", ts: f[0], day: dayOf(f[0]), comp: "NFL", h: f[2], a: f[1], odds: null, extra: "", mk: f[3], tot: f[4], rh: +f[6], ra: +f[5], roof: f[7], div: f[8] === "1", gt: (f[9] || "REG").replace("*", ""), neutral: /\*/.test(f[9] || "") });
     });
     return g.sort((x, y) => x.ts < y.ts ? -1 : x.ts > y.ts ? 1 : x.id - y.id);
   })();
@@ -723,7 +730,7 @@ export function createModel(data, nowIso, hooks) {
   };
   const wxT = (g) => {
     const w = NFL_WX[g.ts + "|" + g.h];
-    return w ? -0.32 * Math.max(0, w[0] - 8) - 0.08 * Math.max(0, 50 - w[1]) - 1.5 * w[2] : 0;
+    return w ? -0.32 * Math.max(0, w[0] - 8) : 0; // nur Wind belegt (Backtest 2006–26: −0,36 ± 0,11 je mph); Kälte/Niederschlag ohne Beleg → nur Hinweis
   };
   function topRows(L, hfa, epp, sdM, sdT, avgT, key, fOn) {
     const rows = [];
@@ -764,12 +771,12 @@ export function createModel(data, nowIso, hooks) {
           else if (t.g < 12) w.push("d\xFCnn: " + t.n + " (" + t.g + " Spiele)");
         });
         if (fbTeam(g.h).lg !== fbTeam(g.a).lg) w.push("ligen\xFCbergreifend");
-        rows.push({ g, pTop: o[bi], tip: bi === 0 ? "Sieg " + fbNm(g.h) : bi === 1 ? "Remis" : "Sieg " + fbNm(g.a), edge, eLab, eP, pOver: overP(gr, L), line: L, exp: lam.lh + lam.la, warn: w, o, p25: overP(gr, 2.5), bt: bttsP(gr), lh: lam.lh, la: lam.la, mg: 0 });
+        rows.push({ g, pTop: o[bi], tip: bi === 0 ? "Sieg " + fbNm(g.h) : bi === 1 ? "Remis" : "Sieg " + fbNm(g.a), edge, eLab, eP, pOver: overP(gr, L), line: L, exp: lam.lh + lam.la, warn: w, o, p25: overP(gr, 2.5), bt: bttsP(gr), lh: lam.lh, la: lam.la, rho: lam.rho, mg: 0 });
       } else {
         const ph = NFL_PRESETS.find((q) => q.t === g.h), pa = NFL_PRESETS.find((q) => q.t === g.a);
         if (!ph || !pa) continue;
         let m = (ph.elo - pa.elo) / epp + hfa + (fOn ? 0.05 * (clamp(g.rh - 7, -7, 7) - clamp(g.ra - 7, -7, 7)) : 0);
-        let t = avgT + (fOn ? (g.roof === "dome" || g.roof === "closed" ? 2.8 : 0) - (g.div ? 1 : 0) + wxT(g) : 0);
+        let t = avgT + (fOn ? (g.roof === "dome" || g.roof === "closed" ? 2.8 : 0) - (g.div ? 1 : 0) + (HK.nfl ? 0 : wxT(g)) : 0);
         if (HK.nfl) {
           const f = HK.nfl(g, m, t, { ph, pa });
           if (f) {

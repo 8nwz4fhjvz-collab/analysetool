@@ -439,6 +439,13 @@ test("Bedienbarkeit: sichtbare Tasten, Chips, Segmente und Felder sind mindesten
   eq(bad.length, 0, "zu kleine Ziele: " + bad.slice(0, 8).join(" | ")); await ctx.close();
 });
 
+test("Regression: NFL-Rohwerte (reines Modell), Warnlabel und Edge-Deckel erreichen die App-Ranglisten (eine Hook-Instanz je Durchlauf)", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/heute");
+  const r = await p.evaluate(() => { const A = window.__app; const rows = A.S.model.topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).filter((x) => x.g.sp === "nfl" && x.g.mk !== null); return { n: rows.length, raw: rows.filter((x) => isFinite(x.mgRaw) && isFinite(x.expRaw)).length, capped: rows.filter((x) => x.edge === null || x.edge <= 0.1 + 1e-9).length }; });
+  assert(r.n >= 5, "NFL-Spiele " + r.n); eq(r.raw, r.n, "Rohwerte vorhanden"); eq(r.capped, r.n, "Edge nie über 10 %");
+  await p.evaluate(() => { const A = window.__app; const g = A.S.model.GAMES.find((x) => x.sp === "nfl" && x.h === "ATL"); location.hash = "#/analyse/spiel/" + g.id; }); await p.waitForSelector(".pbar.big"); const t = await p.locator("#app").innerText(); assert(/reines Modell [+−-]?\d/.test(t), "Detail zeigt reines Modell als Zahl"); assert(!/reines Modell\s*–/.test(t), "kein Strich bei reinem Modell"); await ctx.close();
+});
+
 ({ srv, url: BASE } = await serve(0));
 let fail = 0, skip = 0;
 for (const t of results) { if (only && !t.name.includes(only)) continue; const s = Date.now(); try { const r = await t.fn(); if (r === "skip") { skip++; console.log(`SKIP ${t.name}`); } else console.log(`PASS ${t.name} (${((Date.now() - s) / 1000).toFixed(1)} s)`); } catch (e) { fail++; console.log(`FAIL ${t.name}\n     ${String(e.message).split("\n")[0]}`); } }

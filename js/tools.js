@@ -24,7 +24,9 @@ export function createTools(env) {
   }
   const autoFx = () => S.autoFx || {};
   const curCfg = () => ({ factors: st.factors, inputs: st.inputs, factorsOn: st.factorsOn, autoFx: autoFx(), learned: st.learnOn && st.learnedW ? { fb: st.learnedW.fb, nfl: st.learnedW.nfl } : {}, cal: st.learnOn && st.learned ? { fb: st.learned.fb, nfl: st.learned.nfl } : {}, wxOf: (g) => (S.model && S.model.NFL_WX_ ? S.model.NFL_WX_[g.ts + "|" + g.h] || null : null) });
-  const hooks = () => ({ fb: (g) => C.makeHooks(curCfg()).fb(g), nfl: (g, m, t, x) => { cap[C.nflKey(g)] = { m, t: t + C.nflTeamAdj(x) }; return C.makeHooks(curCfg()).nfl(g, m, t, x); }, post: (rows, h) => C.makeHooks(curCfg()).post(rows, h) });
+  // Eine makeHooks-Instanz je topRows-Durchlauf: nfl() merkt sich die Rohwerte, die post() für Warnlabel, Edge-Deckel und „reines Modell“ braucht.
+  let HK1 = null; const hk1 = () => HK1 || (HK1 = C.makeHooks(curCfg()));
+  const hooks = () => ({ fb: (g) => hk1().fb(g), nfl: (g, m, t, x) => { cap[C.nflKey(g)] = { m, t: t + C.nflTeamAdj(x) }; return hk1().nfl(g, m, t, x); }, post: (rows, h) => { const hh = hk1(); HK1 = null; return hh.post(rows, h); } });
   const autoOf = (key) => (autoFx()[key] && autoFx()[key].f) || null;
   const calCfg = (sp) => (st.learnOn && st.learned && st.learned[sp] && st.learned[sp].active ? st.learned[sp] : null);
   const cal = (sp, p, mk) => { const c = calCfg(sp); if (sp !== "fb" || !mk) return c ? C.applyCal(p, mk, c) : p; if (c && c.wm > 0) return C.applyCal(p, mk, c); return C.blendFb(c ? C.applyCal(p, mk, c) : p, mk); };
