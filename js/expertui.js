@@ -1,9 +1,9 @@
 // Tippexperte (Oberfläche): Sichere Tipps, Value-Kandidaten, Schein-Assistent (Vorschläge + eigener Schein), Zeugnis.
 // Rechenlogik in expert.js; hier nur Darstellung, Filter und Speichern des eigenen Scheins (Einstellungen auf dem Gerät).
-import * as E from "./expert.js"; import * as M from "./model.js"; import * as C from "./calc.js"; import * as NC from "./nflcmp.js"; import { berlinToUtc } from "./auto.js";
+import * as E from "./expert.js"; import * as M from "./model.js"; import * as C from "./calc.js"; import * as NC from "./nflcmp.js"; import { berlinToUtc } from "./auto.js"; import { dayName } from "./live.js";
 
 export function createExpert(d) {
-  const { S, esc, fold, field, sel, seg, pill, toast, render, topRows, header, gTitle, rgHint } = d;
+  const { S, esc, fold, field, sel, seg, pill, toast, render, topRows, header, gTitle, rgHint, datePicker, gameDays, gDay, pickResolved, inPick } = d;
   const { D, P } = M; const SG = (x, d) => M.SG(x, d).replace("-", "−"); const pc = (x) => P(x, 0); const pr = (lo, hi) => Math.round(lo * 100) + "–" + Math.round(hi * 100) + " %";
   const keyOf = (g) => (g.sp === "fb" ? C.fbKey(g) : C.nflKey(g)); const nmOf = (g) => (g.sp === "fb" ? { h: S.model.fbNm(g.h), a: S.model.fbNm(g.a) } : { h: S.model.NFL_NAMES[g.h] || g.h, a: S.model.NFL_NAMES[g.a] || g.a });
   const qbOf = (g) => { const a = g.sp === "nfl" && S.autoFx ? S.autoFx[C.nflKey(g)] : null; return a && a.qb ? a.qb : null; };
@@ -16,9 +16,11 @@ export function createExpert(d) {
   }
   function fbRanks() { const by = {}; for (const [k, t] of Object.entries(S.model.FB_TM)) (by[t.lg] = by[t.lg] || []).push([k, t]); const out = {};
     for (const arr of Object.values(by)) { const att = arr.slice().sort((x, y) => y[1].a - x[1].a), def = arr.slice().sort((x, y) => x[1].d - y[1].d); att.forEach(([k], i) => { out[k] = { att: i + 1, n: arr.length }; }); def.forEach(([k], i) => { out[k].def = i + 1; }); } return out; }
-  const u = () => S.ui; const ui0 = { exRange: "d3", exSp: "alle", exOdds: "1.2", exSolid: false, exN: 20, exG: "", exT: "sieger", exS: "h", exL: "", exO: "" }; for (const k in ui0) if (S.ui[k] === undefined) S.ui[k] = ui0[k];
-  const inRange = (g) => { const d0 = g.ts.slice(0, 10); const max = u().exRange === "today" ? S.today : u().exRange === "d3" ? addDays(S.today, 2) : "9999"; return d0 >= S.today && d0 <= max && (u().exSp === "alle" || g.sp === u().exSp); };
-  const addDays = (iso, n) => new Date(Date.parse(iso + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+  const u = () => S.ui; const ui0 = { exSp: "alle", exOdds: "1.2", exSolid: false, exN: 20, exG: "", exT: "sieger", exS: "h", exL: "", exO: "" }; for (const k in ui0) if (S.ui[k] === undefined) S.ui[k] = ui0[k];
+  const daysOf = () => gameDays();
+  const resolved = () => pickResolved(daysOf());
+  const inRange = (g) => inPick(gDay(g), resolved()) && (u().exSp === "alle" || g.sp === u().exSp);
+  const whenTxt = () => { const r = resolved(); return r.all ? "an den anstehenden Tagen" : r.day === S.today ? "heute" : "am " + dayName(r.day); };
   const slip = () => (S.settings.exSlip = S.settings.exSlip || []); const save = async () => { await S.store.set("settings", S.settings); };
   const whyOf = (t) => { const X = data(); const r = X.rowOf.get(t.key); if (!r) return ""; const nm = nmOf(r.g);
     if (r.g.sp === "nfl") { const au = S.auto && S.auto.auto; const teams = NC.mergeTeams(au && au.nflTeam, S.model.NFL_PRESETS); const cmp = NC.buildCompare(teams, r.g.h, r.g.a, {}); const wx = S.model.NFL_WX_ ? S.model.NFL_WX_[r.g.ts + "|" + r.g.h] : null; return E.reasonNfl(t, r, cmp, { nm, wx }).replace(/-(?=\d)/g, "−"); }
@@ -36,7 +38,10 @@ export function createExpert(d) {
   }
   const honest = () => { const bt = S.auto && S.auto.expertBt; const fbv = bt && bt.fb && bt.fb.value && bt.fb.value["0.03"]; const lb = S.auto && S.auto.learn && S.auto.learn.backtest && S.auto.learn.backtest.overall;
     return `<div class="callout warn xhonest"><b>Ehrlich gesagt:</b> Das Tool schlägt den Markt laut Backtest bisher nicht${lb ? ` (Fußball-Value-Wetten ${SG(lb.roi * 100, 1).replace("-", "−")} % ROI, ${lb.n.toLocaleString("de-DE")} Wetten)` : fbv ? ` (Fußball, Edge ≥ 3 %: ${SG(fbv.test.roi * 100, 1).replace("-", "−")} % ROI)` : ""}. „Sichere Tipps“ treffen oft, sind wegen der Buchmachermarge aber kein Gewinnrezept. „Heute kein guter Tipp“ ist eine gültige Antwort.</div>`; };
-  const filters = () => `${seg([["today", "Heute"], ["d3", "3 Tage"], ["all", "Alle"]], u().exRange, "xrange")}${seg([["alle", "Fußball + NFL"], ["fb", "Fußball"], ["nfl", "NFL"]], u().exSp, "xsp")}`;
+  const dateBar = () => { const days = daysOf(); const counts = {}; const X = data();
+    for (const t of E.safePicks(X.all.filter((tip) => { const r = X.rowOf.get(tip.key); return r && (u().exSp === "alle" || r.g.sp === u().exSp); }), { pMax: pMax() })) { if (u().exSolid && t.rating.k !== "solide") continue; const r = X.rowOf.get(t.key); const day = gDay(r.g); counts[day] = (counts[day] || 0) + 1; }
+    return datePicker({ days, counts, inputId: "x-pdate" }); };
+  const filters = () => `${dateBar()}${seg([["alle", "Fußball + NFL"], ["fb", "Fußball"], ["nfl", "NFL"]], u().exSp, "xsp")}`;
   const pMax = () => Math.min(E.EXPERT.pMax, 1 / Number(u().exOdds || 1.2));
   const safeList = () => { const X = data(); const all = X.all.filter((t) => { const r = X.rowOf.get(t.key); return r && inRange(r.g); }); let s = E.safePicks(all, { pMax: pMax() }); if (u().exSolid) s = s.filter((t) => t.rating.k === "solide"); return { s, nGames: new Set(all.map((t) => t.key)).size, nMk: all.length }; };
 
@@ -46,7 +51,7 @@ export function createExpert(d) {
     <div><div class="hint" style="margin-bottom:6px">Quote je Bein mindestens (fair)</div>${seg([["1.1", "1,10"], ["1.2", "1,20"], ["1.35", "1,35"], ["1.5", "1,50"]], u().exOdds, "xodds")}</div>
     <label class="check"><input id="x-solid" type="checkbox" ${u().exSolid ? "checked" : ""}>nur „solide“</label>
     <section class="sect"><h2>Sichere Tipps (${shown.length} von ${s.length})</h2><div class="hint">${nGames} Spiele und ${nMk.toLocaleString("de-DE")} Märkte durchsucht; je Spiel das Bein mit der höchsten unteren Spanne. Wahrscheinlichkeiten marktgemischt (Fußball 10 % Modell, NFL-Spread 20 %, Total 10 %), Spanne = reines Modell bis Markt ± 2 pp. ${solid} davon „solide“ (untere Spanne ≥ 70 %, ohne Warnung).</div>
-    ${shown.length ? `<div class="cards">${shown.map((t, i) => tipCard(t, i)).join("")}</div>${s.length > shown.length ? `<button class="btn" data-act="xmore">Mehr anzeigen</button>` : ""}` : `<div class="empty"><b>Heute kein guter Tipp.</b><div>In diesem Zeitraum erfüllt kein Bein die Mindestquote und die Sicherheitsregeln. Das ist eine ehrliche Antwort, kein Fehler.</div></div>`}</section>
+    ${shown.length ? `<div class="cards">${shown.map((t, i) => tipCard(t, i)).join("")}</div>${s.length > shown.length ? `<button class="btn" data-act="xmore">Mehr anzeigen</button>` : ""}` : `<div class="empty"><b>${resolved().all ? "Kein guter Tipp in diesem Zeitraum." : resolved().day === S.today ? "Heute kein guter Tipp." : "Kein guter Tipp am " + dayName(resolved().day) + "."}</b><div>Mit den aktuellen Filtern erfüllt kein Bein die Mindestquote und die Sicherheitsregeln. Das ist eine ehrliche Antwort, kein Fehler.</div></div>`}</section>
     ${fold("So liest du einen Tipp", `<div class="hint"><b>Fair-Quote</b> = 1 / Wahrscheinlichkeit. <b>Lohnt ab</b> = 1 / untere Spanne: Erst ab dieser Buchmacherquote hat das Bein auch im vorsichtigen Fall keinen Nachteil. <b>Solide</b>: untere Spanne ≥ 70 % und keine Warnung (Backtest: solche Beine trafen im Testzeitraum zu 91 % im Fußball und 78 % in der NFL, ziemlich genau wie vorhergesagt). <b>Riskant</b>: Warnung oder unsichere Spanne. <b>Finger weg</b>: untere Spanne unter 50 % oder harte Warnung (z. B. Stamm-QB fällt wahrscheinlich aus, Team ohne Rating).</div>`)}${rgHint()}</div>`;
   }
   function viewValue() {
@@ -74,7 +79,7 @@ export function createExpert(d) {
     <div class="callout ${vd.t === "r" ? "warn" : ""} xverdict"><b>${esc(vd.head)}</b>${vd.lines.map((x) => `<div>${esc(x)}</div>`).join("")}<div><b>Einsatz:</b> ${esc(stakeTxt)}</div></div>`;
   }
   function addForm() {
-    const X = data(); const games = [...X.rowOf.values()].sort((a, b) => (a.g.ts < b.g.ts ? -1 : 1)); if (!games.length) return `<div class="hint">Keine anstehenden Spiele.</div>`;
+    const X = data(); const pr = resolved(); const games = [...X.rowOf.values()].sort((a, b) => { const da = gDay(a.g), db = gDay(b.g), pref = pr.all ? 0 : (da === pr.day ? 0 : 1) - (db === pr.day ? 0 : 1); return pref || (a.g.ts < b.g.ts ? -1 : a.g.ts > b.g.ts ? 1 : 0); }); if (!games.length) return `<div class="hint">Keine anstehenden Spiele.</div>`;
     if (!X.rowOf.has(u().exG)) u().exG = keyOf(games[0].g); const r = X.rowOf.get(u().exG); const fb = r.g.sp === "fb"; const nm = nmOf(r.g);
     const types = fb ? [["sieger", "Sieger (1X2)"], ["dc", "Doppelte Chance"], ["hc", "Handicap"], ["ou", "Über/Unter Tore"], ["tt", "Teamtotal"], ["btts", "Beide treffen"]] : [["sieger", "Sieger"], ["hc", "Handicap (Spread)"], ["ou", "Über/Unter Punkte"], ["tt", "Teamtotal"]];
     if (!types.some((x) => x[0] === u().exT)) u().exT = "sieger"; const t = u().exT;
@@ -90,7 +95,11 @@ export function createExpert(d) {
     if (t === "sieger") return r.g.sp === "fb" ? "1x2:" + (s === "h" ? 0 : s === "x" ? 1 : 2) : "ml:" + s; if (t === "dc") return "dc:" + s; if (t === "hc") return "ah:" + s + ":" + L; if (t === "ou") return "ou:" + Math.abs(L) + ":" + s; if (t === "tt") return "tt:" + s[0] + ":" + Math.abs(L) + ":" + s[1]; if (t === "btts") return "btts:" + s; return null;
   }
   function viewSchein() {
-    const { s } = safeList(); const X = data(); const sugg = E.suggestSlips(s, X.byKey, X.cells, { budget: budget() }); const legs = legsOfSlip(); const ok = legs.filter((l) => !l.gone); const gone = legs.length - ok.length;
+    const { s } = safeList(); const X = data(); const pr = resolved();
+    const sugg = (() => { if (!pr.all) return E.suggestSlips(s, X.byKey, X.cells, { budget: budget() });
+      const by = new Map(); for (const t of s) { const r = X.rowOf.get(t.key); if (!r) continue; const day = gDay(r.g); if (!by.has(day)) by.set(day, []); by.get(day).push(t); }
+      const out = []; for (const [day, list] of [...by.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) { for (const x of E.suggestSlips(list, X.byKey, X.cells, { budget: budget() })) out.push({ ...x, kind: x.kind + " · " + dayName(day) }); } return out; })();
+    const legs = legsOfSlip(); const ok = legs.filter((l) => !l.gone); const gone = legs.length - ok.length;
     const tot = Number(String(S.settings.exTotal || "").replace(",", ".")); const ev = ok.length ? E.slipEval(ok, { totalOdds: tot > 1 ? tot : undefined, budget: budget() }) : null;
     const sameGame = ok.length !== new Set(ok.map((l) => l.key)).size;
     return `<div class="stack">${honest()}
@@ -100,8 +109,9 @@ export function createExpert(d) {
     ${gone ? `<div class="hint">${gone} Bein(e) gehören zu Spielen, die schon laufen oder vorbei sind – nicht mehr bewertet.</div>` : ""}
     ${ok.length ? `<div class="fgrid">${field(sameGame ? "Gesamtquote vom Buchmacher (Bet-Builder)" : "Gesamtquote vom Buchmacher (optional)", `<input id="x-total" inputmode="decimal" value="${esc(S.settings.exTotal || "")}" placeholder="${sameGame ? "Pflicht für faire Bewertung" : "sonst Produkt der Einzelquoten"}">`)}</div>${sameGame ? `<div class="hint">Beine im selben Spiel sind korreliert. Der Experte rechnet sie gemeinsam aus einer Verteilung; Bet-Builder-Preise enthalten meist deutlich mehr Marge als Einzelwetten.</div>` : ""}<button class="btn danger" data-act="xclear">Schein leeren</button>` : ""}</section>
     ${fold("Eigenes Bein eintragen", addForm(), { id: "xform", open: !ok.length })}
-    <section class="sect"><h2>Vorschläge des Experten</h2><div class="hint">Aus den „soliden“ sicheren Tipps (aktuelle Filter: Zeitraum ${u().exRange === "today" ? "heute" : u().exRange === "d3" ? "3 Tage" : "alle"}, Quote je Bein ab ${D(Number(u().exOdds), 2)}), je Spiel höchstens ein Bein; dazu ein Same-Game-Builder mit Korrelation.</div>
-    ${sugg.length ? sugg.map((x, i) => `<article class="card"><div class="meta"><span>${esc(x.kind)}</span></div>${slipBlock(x.legs.map((l) => ({ ...l, g: (X.rowOf.get(l.key) || {}).g })), x.ev)}<button class="btn" data-act="xtake" data-v="${i}">Als meinen Schein übernehmen</button></article>`).join("") : `<div class="empty"><b>Kein Vorschlag.</b><div>Zu wenige „solide“ Beine im gewählten Zeitraum – lieber keinen Schein als einen schlechten.</div></div>`}</section>${rgHint()}</div>`;
+    <section class="sect"><h2>Vorschläge des Experten</h2><div class="hint">Nur Tipps ${whenTxt()}, je Spiel höchstens ein Bein, Beine verschiedener Tage werden nicht gemischt. Quote je Bein ab ${D(Number(u().exOdds), 2)}; dazu ein Same-Game-Builder mit Korrelation.</div>
+    ${dateBar()}
+    ${sugg.length ? sugg.map((x, i) => `<article class="card"><div class="meta"><span>${esc(x.kind)}</span></div>${slipBlock(x.legs.map((l) => ({ ...l, g: (X.rowOf.get(l.key) || {}).g })), x.ev)}<button class="btn" data-act="xtake" data-v="${i}">Als meinen Schein übernehmen</button></article>`).join("") : `<div class="empty"><b>Kein Vorschlag.</b><div>Zu wenige „solide“ Beine ${whenTxt()} – lieber keinen Schein als einen schlechten.${pr.all ? " Oder einen einzelnen Tag wählen." : ""}</div></div>`}</section>${rgHint()}</div>`;
   }
   /* ---------- Zeugnis ---------- */
   function viewZeugnis() {
@@ -119,11 +129,11 @@ export function createExpert(d) {
   function view(sub) { const body = sub === "value" ? viewValue() : sub === "schein" ? viewSchein() : sub === "zeugnis" ? viewZeugnis() : viewTipps(); return header("Tippexperte", "Sucht in allen anstehenden Spielen die stärksten Beine") + `<div class="stack">${d.subnav()}${body}</div>`; }
   async function act(a, b, v) {
     const U = u(); switch (a) {
-      case "xrange": U.exRange = v; break; case "xsp": U.exSp = v; break; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
+      case "xsp": U.exSp = v; break; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
       case "xadd": { const l = { key: b.dataset.k, id: b.dataset.m }; if (!slip().some((x) => x.key === l.key && x.id === l.id)) { slip().push(l); await save(); toast("Zum Schein hinzugefügt (" + slip().length + " Beine)"); } break; }
       case "xdel": slip().splice(Number(v), 1); await save(); break;
       case "xclear": S.settings.exSlip = []; S.settings.exTotal = ""; await save(); break;
-      case "xtake": { const { s } = safeList(); const X = data(); const sg = E.suggestSlips(s, X.byKey, X.cells, {})[Number(v)]; if (sg) { S.settings.exSlip = sg.legs.map((l) => ({ key: l.key, id: l.id })); S.settings.exTotal = ""; await save(); toast("Vorschlag übernommen – trage die Quoten deines Buchmachers ein."); window.scrollTo(0, 0); } break; }
+      case "xtake": { const { s } = safeList(); const X = data(); const pr = resolved(); let list; if (!pr.all) list = E.suggestSlips(s, X.byKey, X.cells, {}); else { list = []; const by = new Map(); for (const t of s) { const r = X.rowOf.get(t.key); if (!r) continue; const day = gDay(r.g); if (!by.has(day)) by.set(day, []); by.get(day).push(t); } for (const [, ls] of [...by.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) list.push(...E.suggestSlips(ls, X.byKey, X.cells, {})); } const sg = list[Number(v)]; if (sg) { S.settings.exSlip = sg.legs.map((l) => ({ key: l.key, id: l.id })); S.settings.exTotal = ""; await save(); toast("Vorschlag übernommen – trage die Quoten deines Buchmachers ein."); window.scrollTo(0, 0); } break; }
       case "xaddown": { S.foldState.xform = true; const id = idFromForm(); if (!id) return true; const o = Number(String(U.exO).replace(",", ".")); if (U.exO && !(o > 1)) { toast("Quote muss über 1 liegen."); return true; } slip().push({ key: U.exG, id, odds: o > 1 ? o : undefined }); U.exL = ""; U.exO = ""; await save(); toast("Bein hinzugefügt"); break; }
       default: return false;
     }
@@ -135,7 +145,7 @@ export function createExpert(d) {
     else if (id === "x-budget") { S.settings.exBudget = t.value; await save(); } else if (id === "x-total") { S.settings.exTotal = t.value; await save(); }
     render(); return true;
   }
-  /** Kurzinfo für Top-Tipps: Anzahl solider Tipps heute/3 Tage. */
-  function teaser() { try { const X = data(); const d3 = addDays(S.today, 2); const s = E.safePicks(X.all.filter((t) => { const r = X.rowOf.get(t.key); return r && r.g.ts.slice(0, 10) <= d3; }), { pMax: 1 / 1.2 }).filter((t) => t.rating.k === "solide"); return s.length; } catch (e) { return 0; } }
+  /** Kurzinfo für Top-Tipps: Anzahl solider Tipps am gewählten Tag (bzw. allen Tagen). */
+  function teaser() { try { const X = data(); const pr = resolved(); const s = E.safePicks(X.all.filter((t) => { const r = X.rowOf.get(t.key); return r && inPick(gDay(r.g), pr); }), { pMax: 1 / 1.2 }).filter((t) => t.rating.k === "solide"); return s.length; } catch (e) { return 0; } }
   return { view, act, onChange, teaser, data };
 }

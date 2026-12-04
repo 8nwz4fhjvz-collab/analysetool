@@ -224,3 +224,12 @@ table.heatt th, table.heatt td { padding-right: 5px; } table.heatt td.hc { paddi
 .xh3 { font-size: 15px; margin: 14px 0 6px; }
 .xteaser { width: 100%; text-align: left; border: 0; cursor: pointer; font: inherit; color: var(--text); min-height: 44px; }
 @media (max-width: 360px) { .xnums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Datumsauswahl (Top-Tipps, Experte) */
+.daypick { display: flex; flex-direction: column; gap: 8px; }
+.daypick .chips { margin-left: -16px; margin-right: -16px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; }
+.chip .n { font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; background: var(--surface2); color: var(--text3); border-radius: 999px; min-width: 18px; text-align: center; padding: 1px 6px; line-height: 16px; }
+.chip[aria-pressed="true"] .n { background: color-mix(in srgb, var(--on-accent) 22%, transparent); color: var(--on-accent); }
+.daypick input[type="date"] { min-height: 44px; width: 100%; }
+.hint.xjump { margin-top: -2px; }

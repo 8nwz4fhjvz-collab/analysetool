@@ -53,3 +53,43 @@ test("Live-Lauf liefert abgeschlossene Ergebnisse (für den Abgleich der Prognos
   const rated = new Set(S.FB_T.map((t) => t[0] + "|" + t[1])); const known = fb.filter((x) => rated.has(x.h) && rated.has(x.a)); assert.ok(known.length / fb.length > 0.6, "Teamschlüssel passen zum Rating-Schlüssel: " + known.length + "/" + fb.length);
   assert.ok(nfl.every((x) => S.NFL_NAMES[x.h] && S.NFL_NAMES[x.a]), "NFL-Kürzel"); assert.equal(new Set(res.map((x) => x.sp + x.ts.slice(0, 10) + x.h + x.a)).size, res.length - (res.length - new Set(res.map((x) => x.sp + x.ts.slice(0, 10) + x.h + x.a)).size), "eindeutig oder dedupliziert");
 });
+
+test("gameDay: Berliner Kalendertag, NFL nach Mitternacht, Sommer- und Winterzeit", () => {
+  assert.equal(L.gameDay("2026-12-08 02:15"), "2026-12-08", "gespeicherte Berlin-Zeit nach Mitternacht");
+  assert.equal(L.gameDay("2026-12-07 23:59"), "2026-12-07");
+  assert.equal(L.gameDay("2026-12-08T01:15:00Z"), "2026-12-08", "UTC 01:15 = 02:15 MEZ");
+  assert.equal(L.gameDay(new Date("2026-12-07T01:15:00Z")), "2026-12-07");
+  assert.equal(L.gameDay("2026-11-30T23:15:00Z"), "2026-12-01", "Winter: 00:15 MEZ ist der Folgetag");
+  assert.equal(L.gameDay("2026-06-07T22:15:00Z"), "2026-06-08", "Sommer: 00:15 MESZ ist der Folgetag");
+  assert.equal(L.gameDay("2026-06-07T21:59:00Z"), "2026-06-07", "Sommer: 23:59 MESZ bleibt der gleiche Tag");
+  assert.equal(L.zonedToInstant("2026-12-07", "20:15", L.NY).toISOString().slice(0, 16), "2026-12-08T01:15");
+  assert.equal(L.gameDay(L.zonedToInstant("2026-12-07", "20:15", L.NY)), "2026-12-08", "NFL So 20:15 ET → Mo 02:15 MEZ");
+  assert.equal(L.gameDay(L.zonedToInstant("2026-09-13", "13:00", L.NY)), "2026-09-13", "NFL nachmittags ET bleibt derselbe Berliner Tag");
+  // Zeitumstellung 2026: 29.03. 02:00 → 03:00, 25.10. 03:00 → 02:00
+  assert.equal(L.gameDay("2026-03-28T23:30:00Z"), "2026-03-29", "00:30 MEZ vor dem Sprung");
+  assert.equal(L.gameDay("2026-03-29T01:00:00Z"), "2026-03-29", "03:00 MESZ nach dem Sprung");
+  assert.equal(L.gameDay("2026-10-24T23:30:00Z"), "2026-10-25", "01:30 MESZ vor der Umstellung");
+  assert.equal(L.gameDay("2026-10-25T00:30:00Z"), "2026-10-25", "02:30 MESZ (erste)");
+  assert.equal(L.gameDay("2026-10-25T01:30:00Z"), "2026-10-25", "02:30 MEZ (zweite)");
+  assert.equal(L.gameDay("2026-10-25T23:00:00Z"), "2026-10-26", "00:00 MEZ ist der Folgetag");
+  assert.equal(L.dayLabel("2026-12-02", "2026-12-02"), "Heute");
+  assert.equal(L.dayLabel("2026-12-03", "2026-12-02"), "Morgen");
+  assert.equal(L.dayLabel("2026-12-05", "2026-12-02"), "Sa 05.12.");
+  assert.equal(L.dayName("2026-12-05"), "Sa 05.12.");
+});
+test("resolvePickDay: Standard Heute, Sprung wenn leer, gewählter leerer Tag bleibt, Alle, Morgen", () => {
+  const days = ["2026-12-02", "2026-12-03", "2026-12-05"];
+  const today = L.resolvePickDay("2026-12-02", days, null);
+  assert.equal(today.day, "2026-12-02"); assert.equal(today.jumped, false); assert.equal(today.all, false);
+  const j = L.resolvePickDay("2026-12-01", days, null);
+  assert.equal(j.day, "2026-12-02"); assert.equal(j.jumped, true); assert.match(j.hint, /Heute keine Spiele.*Mi 02\.12/);
+  const j2 = L.resolvePickDay("2026-12-01", days, "today");
+  assert.equal(j2.jumped, true); assert.equal(j2.day, "2026-12-02");
+  const empty = L.resolvePickDay("2026-12-02", days, "2026-12-04");
+  assert.equal(empty.day, "2026-12-04"); assert.equal(empty.jumped, false); assert.match(empty.hint, /keine Spiele/);
+  const all = L.resolvePickDay("2026-12-02", days, "all");
+  assert.equal(all.all, true); assert.equal(all.jumped, false);
+  assert.equal(L.resolvePickDay("2026-12-02", days, "tomorrow").day, "2026-12-03");
+  const no = L.resolvePickDay("2026-12-10", [], null);
+  assert.equal(no.day, "2026-12-10"); assert.match(no.hint, /Heute keine Spiele/);
+});

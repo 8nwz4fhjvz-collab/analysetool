@@ -16,3 +16,6 @@ Heimvorteil je Liga: kein Beleg (Gewinn 0,185 ‰, Intervall enthält 0) → unv
 
 ## 1.6.0 – Tippexperte (04.12.2026)
 Neuer Tab „Experte“ (Sicher, Value, Schein, Zeugnis): alle Märkte je Spiel aus einer marktgemischten Verteilung, Spanne, Fair-/Mindestquote, Begründung, Einstufung; Value nur mit Beleg (keiner: Fußball −10,3 %, NFL −5,3 % ROI im Test); Schein-Assistent mit Same-Game-Korrelation und ¼-Kelly (max. 1 %); Protokoll und Abrechnung in der Pipeline, Zeugnis + Backtest-Zeugnis. Tests: tests/unit/expert.test.mjs (12), 5 E2E-Tests, Screenshots screens/70_–74_.
+
+## 1.6.1 – Datumsauswahl (04.12.2026)
+Chips Heute/Morgen/Wochentag+Datum/Alle plus Datumsfeld in Top-Tipps und Experte (Sicher, Value, Schein-Vorschläge). Standard Heute, Sprung zum nächsten Spieltag wenn heute leer, Zähler im Chip, Berliner Kalendertag (NFL nach Mitternacht). Kombis nur am gewählten Tag. Tests: gameDay/resolvePickDay (Unit, inkl. Sommer/Winterzeit), E2E Datumsauswahl.

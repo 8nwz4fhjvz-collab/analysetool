@@ -10,7 +10,7 @@ import { createExpert } from "./expertui.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.6.0";
+const APP_VERSION = "1.6.1";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -93,9 +93,27 @@ function rebuild() {
   const days = gameDays(); if (!S.ui.day || (days.length && !days.includes(S.ui.day) && S.ui.day < S.today)) S.ui.day = days.includes(S.today) ? S.today : days[0] || S.today;
 }
 function topRows(L = 2.5) { const k = String(L); if (S.rows && S.rowsKey === k) return S.rows; S.rowsKey = k; S.rows = S.model.topRows(L, 1.9, 25, 13.5, 13, 45.2, true, true); return S.rows; }
-const gameDays = () => [...new Set(S.model.GAMES.map((g) => g.ts.slice(0, 10)).filter((d) => d >= S.today))].sort();
+const gameDays = () => [...new Set(S.model.GAMES.map((g) => LV.gameDay(g.ts)).filter((d) => d && d >= S.today))].sort();
 const comps = (rows) => [...new Set(rows.map((r) => r.g.comp))].sort((x, y) => S.model.compPri(x) - S.model.compPri(y) || (S.model.compName(x) < S.model.compName(y) ? -1 : 1));
 const isClean = (r) => r.warn.every((w) => w.indexOf("QB/") === 0);
+const gDay = (g) => LV.gameDay(g.ts);
+/** Gemeinsame Datumsauswahl für Top-Tipps und Experte. Standard „Heute“; leerer heutiger Tag springt zum nächsten Spieltag. */
+function datePicker({ days, counts, inputId = "f-pdate" }) {
+  const today = S.today, r = LV.resolvePickDay(today, days, S.ui.pickDay), tomorrow = LV.addDays(today, 1);
+  const total = Object.values(counts).reduce((a, n) => a + n, 0);
+  const pressed = r.all ? "all" : r.day === today ? "today" : r.day === tomorrow ? "tomorrow" : r.day;
+  const chips = [["today", "Heute", counts[today] || 0], ["tomorrow", "Morgen", counts[tomorrow] || 0]];
+  for (const d of days) { if (d === today || d === tomorrow) continue; chips.push([d, LV.dayName(d), counts[d] || 0]); }
+  if (!r.all && r.day && r.day !== today && r.day !== tomorrow && !days.includes(r.day)) chips.push([r.day, LV.dayName(r.day), counts[r.day] || 0]);
+  chips.push(["all", "Alle", total]);
+  const val = r.all ? "" : r.day;
+  return `<div class="daypick"><div class="chips" role="group" aria-label="Spieltag">${chips.map(([v, l, n]) => `<button type="button" class="chip" data-act="pday" data-v="${esc(v)}" aria-pressed="${v === pressed}">${esc(l)}<span class="n">${n}</span></button>`).join("")}</div>
+    ${field("Anderer Tag", `<input id="${inputId}" type="date" value="${esc(val)}" min="${today}">`)}
+    ${r.hint ? `<div class="hint xjump">${esc(r.hint)}</div>` : ""}</div>`;
+}
+function pickResolved(days) { return LV.resolvePickDay(S.today, days, S.ui.pickDay); }
+function inPick(day, r) { return r.all ? day >= S.today : day === r.day; }
+
 
 function statusLine() {
   const lv = S.activeLive;
@@ -138,27 +156,30 @@ function viewHeute() {
 }
 function viewTipps() {
   const u = S.ui; const L = num(u.tline, 2.5); const all = topRows(L); const sideO = u.tside === "Über"; const minP = clamp(num(u.tmin, 0), 0, 100) / 100;
-  const dayMax = u.trange === "today" ? S.today : u.trange === "d3" ? LV.addDays(S.today, 2) : "9999-12-31";
+  const days = gameDays(); const pr = pickResolved(days);
   const pp = (r) => (u.tsort === "edge" ? r.eP : u.tsort === "ou" ? (sideO ? r.pOver : 1 - r.pOver) : r.pTop);
   const kv = (r) => (u.tsort === "top" ? r.pTop : u.tsort === "edge" ? (r.edge === null ? -9 : r.edge) : u.tsort === "ou" ? pp(r) : r.exp);
-  const cs = comps(all.filter((r) => r.g.ts.slice(0, 10) >= S.today)); if (u.tcomp !== "alle" && !cs.includes(u.tcomp)) u.tcomp = "alle";
-  const base = all.filter((r) => r.g.ts.slice(0, 10) >= S.today && r.g.ts.slice(0, 10) <= dayMax && (u.tsp === "alle" || r.g.sp === u.tsp) && (u.tcomp === "alle" || r.g.comp === u.tcomp) && (!u.tclean || isClean(r)));
+  const sportOk = (r) => (u.tsp === "alle" || r.g.sp === u.tsp) && (u.tcomp === "alle" || r.g.comp === u.tcomp) && (!u.tclean || isClean(r));
+  const cs = comps(all.filter((r) => gDay(r.g) >= S.today)); if (u.tcomp !== "alle" && !cs.includes(u.tcomp)) u.tcomp = "alle";
+  const counts = {}; for (const r of all) { if (!sportOk(r) || gDay(r.g) < S.today) continue; const d = gDay(r.g); counts[d] = (counts[d] || 0) + 1; }
+  const base = all.filter((r) => inPick(gDay(r.g), pr) && sportOk(r));
   const rows = base.filter((r) => (u.tsort !== "edge" || r.edge !== null) && (u.tsort === "exp" || pp(r) >= minP)).sort((a, b) => (u.tsort === "exp" && a.g.sp !== b.g.sp ? (a.g.sp === "fb" ? -1 : 1) : kv(b) - kv(a)));
   const shown = rows.slice(0, u.tn === "alle" ? rows.length : Number(u.tn));
   const colName = u.tsort === "top" ? "Wahrscheinlichkeit" : u.tsort === "edge" ? "Edge" : u.tsort === "ou" ? "Über/Unter" : "Erwartet";
   const valTxt = (r) => (u.tsort === "top" ? P(r.pTop, 0) : u.tsort === "edge" ? (r.edge === null ? "–" : SG(r.edge * 100, 1) + " %") : u.tsort === "ou" ? (sideO ? "Über " : "Unter ") + D(r.line, 1) + ": " + P(pp(r), 0) : D(r.exp, 2) + (r.g.sp === "nfl" ? " Pkt." : " Tore"));
   const extra = (r) => (u.tsort === "ou" ? valTxt(r) : u.tsort === "edge" || u.tsort === "exp" ? colName + ": " + valTxt(r) : undefined);
-  const pick = sel("f-tpick", [["", "Spiel wählen …"], ...cs.map((c) => ({ group: S.model.compName(c), items: all.filter((r) => r.g.comp === c && r.g.ts.slice(0, 10) >= S.today).map((r) => [r.g.id, S.model.fmtTs(r.g.ts) + " · " + gTitle(r.g)]) }))], "");
+  const pick = sel("f-tpick", [["", "Spiel wählen …"], ...cs.map((c) => ({ group: S.model.compName(c), items: all.filter((r) => r.g.comp === c && gDay(r.g) >= S.today).map((r) => [r.g.id, S.model.fmtTs(r.g.ts) + " · " + gTitle(r.g)]) }))], "");
   const xn = X.teaser();
-  return `${header("Top-Tipps", "Alle anstehenden Spiele durchgerechnet")}<div class="stack">
-  <button type="button" class="callout xteaser" data-act="area" data-v="experte"><b>Tippexperte:</b> ${xn ? xn + " „solide“ Beine in den nächsten 3 Tagen, Schein-Assistent und Zeugnis" : "heute kein solides Bein – ehrliche Antwort, Schein-Assistent und Zeugnis"} →</button>
+  const when = pr.all ? "alle anstehenden Tage" : (pr.day === S.today ? "heute" : LV.dayName(pr.day));
+  return `${header("Top-Tipps", "Spiele durchgerechnet · " + when)}<div class="stack">
+  <button type="button" class="callout xteaser" data-act="area" data-v="experte"><b>Tippexperte:</b> ${xn ? xn + " „solide“ Beine" + (pr.all ? "" : " " + when) + ", Schein-Assistent und Zeugnis" : "kein solides Bein " + when + " – ehrliche Antwort, Schein-Assistent und Zeugnis"} →</button>
   ${seg([["top", "Sicher"], ["edge", "Value"], ["ou", "Über/Unter"], ["exp", "Tore"]], u.tsort, "tsort")}
-  ${seg([["today", "Heute"], ["d3", "3 Tage"], ["all", "Alle"]], u.trange, "trange")}
+  ${datePicker({ days, counts, inputId: "f-pdate" })}
   ${seg([["alle", "Fußball + NFL"], ["fb", "Fußball"], ["nfl", "NFL"]], u.tsp, "tsp")}
   ${fold("Filter & Einzelspiel", `${seg([["20", "Top 20"], ["50", "Top 50"], ["alle", "Alle"]], u.tn, "tn")}${u.tsort === "ou" ? seg([["Über", "Über"], ["Unter", "Unter"]], u.tside, "tside") : ""}<div class="fgrid">${field("Wettbewerb", sel("f-tcomp", [["alle", "Alle Wettbewerbe"], ...cs.map((c) => [c, S.model.compName(c)])], u.tcomp))}${field(u.tsort === "exp" ? "Mind.-Wahrsch. (inaktiv)" : "Mind.-Wahrscheinlichkeit %", `<input id="f-tmin" inputmode="decimal" value="${esc(u.tmin)}">`)}${u.tsort === "ou" ? field("Torlinie Fußball", sel("f-tline", [["1.5", "1,5"], ["2.5", "2,5"], ["3.5", "3,5"]], u.tline)) : ""}</div><label class="check"><input id="f-tclean" type="checkbox" ${u.tclean ? "checked" : ""}>Spiele mit Datenhinweis ausblenden</label>${field("Einzelnes Spiel öffnen", pick)}`, { id: "tfilter" })}
   ${fold("Wahrscheinlichkeit ist nicht Value", `<div class="callout warn">Hohe Wahrscheinlichkeit ist nicht dasselbe wie Value. Ein Favorit mit 85 % und Quote 1,10 hat kaum Vorteil; Value gibt es nur, wenn Wahrscheinlichkeit × Quote über 1 liegt, und selbst dann kann das Modell falsch liegen. Die Ampel „Daten“ zeigt, wie belastbar die Teamwerte sind.</div>`)}
   <section class="sect"><h2>Rangliste (${shown.length} von ${rows.length})</h2><div class="hint">${u.tsort === "edge" ? "Edge = Modell-Wahrscheinlichkeit × Ø-Quote − 1, bester Ausgang je Spiel. Fußball-Quoten nur, wo vorhanden." + valueEvidence() : "Wahrscheinlichkeit des wahrscheinlichsten Ausgangs (Fußball: 1X2 nach 90 Minuten, NFL: Sieg)."}</div>
-  ${shown.length ? `<div class="cards">${shown.map((r, i) => cardHtml(r, S.model.fmtTs(r.g.ts), i + 1, extra(r))).join("")}</div>` : `<div class="empty">Mit diesen Filtern bleibt kein Spiel übrig. Mindest-Wahrscheinlichkeit senken oder Zeitraum ändern.</div>`}</section>${rgHint()}</div>`;
+  ${shown.length ? `<div class="cards">${shown.map((r, i) => cardHtml(r, S.model.fmtTs(r.g.ts), i + 1, extra(r))).join("")}</div>` : `<div class="empty">Mit diesen Filtern bleibt kein Spiel übrig. Mindest-Wahrscheinlichkeit senken oder einen anderen Tag wählen.</div>`}</section>${rgHint()}</div>`;
 }
 
 /* ---------- Analyse ---------- */
@@ -392,7 +413,7 @@ async function onClick(e) {
     case "open": nav("#/analyse/spiel/" + idOf(b)); break;
     case "day": u.day = v; render(); break;
     case "dshift": { const days = gameDays(); const i = days.indexOf(u.day); const j = clamp((i < 0 ? 0 : i) + Number(v), 0, days.length - 1); u.day = days[j]; render(); break; }
-    case "dsort": u.dsort = v; render(); break; case "tsort": u.tsort = v; render(); break; case "trange": u.trange = v; render(); break; case "tsp": u.tsp = v; render(); break;
+    case "dsort": u.dsort = v; render(); break; case "tsort": u.tsort = v; render(); break; case "trange": u.trange = v; render(); break; case "tsp": u.tsp = v; render(); break; case "pday": u.pickDay = v; render(); break;
     case "tn": u.tn = v; render(); break; case "tside": u.tside = v; render(); break; case "tmsp": u.tmSp = v; render(); break;
     case "reloadApp": location.reload(); break;
     case "hideInstall": u.installHide = true; render(); break;
@@ -418,7 +439,7 @@ async function onChange(e) {
   if (t.matches && t.matches("details")) return;
   if (await T.onChange(e)) return;
   if (await X.onChange(e)) return;
-  const map = { "f-dcomp": () => { u.dcomp = t.value; }, "f-ddate": () => { if (t.value) u.day = t.value; }, "f-dgroup": () => { u.dgroup = t.checked; }, "f-tcomp": () => { u.tcomp = t.value; }, "f-tmin": () => { u.tmin = t.value; }, "f-tline": () => { u.tline = t.value; }, "f-tclean": () => { u.tclean = t.checked; }, "f-fbh": () => { u.fbH = t.value; }, "f-fba": () => { u.fbA = t.value; }, "f-fbc": () => { u.fbCmp = t.value; }, "f-nh": () => { u.nflH = t.value; }, "f-na": () => { u.nflA = t.value; }, "f-tmlg": () => { u.tmLg = t.value; } };
+  const map = { "f-dcomp": () => { u.dcomp = t.value; }, "f-ddate": () => { if (t.value) u.day = t.value; }, "f-dgroup": () => { u.dgroup = t.checked; }, "f-tcomp": () => { u.tcomp = t.value; }, "f-tmin": () => { u.tmin = t.value; }, "f-tline": () => { u.tline = t.value; }, "f-tclean": () => { u.tclean = t.checked; }, "f-pdate": () => { if (t.value) u.pickDay = t.value; }, "x-pdate": () => { if (t.value) u.pickDay = t.value; }, "f-fbh": () => { u.fbH = t.value; }, "f-fba": () => { u.fbA = t.value; }, "f-fbc": () => { u.fbCmp = t.value; }, "f-nh": () => { u.nflH = t.value; }, "f-na": () => { u.nflA = t.value; }, "f-tmlg": () => { u.tmLg = t.value; } };
   if (map[id]) { map[id](); render(); return; }
   if (id === "f-tpick" || id === "f-pick") { if (t.value !== "") nav("#/analyse/spiel/" + t.value); return; }
   if (id === "csvfile" && t.files[0]) importCsv(t.files[0]); if (id === "snapfile" && t.files[0]) importSnapshot(t.files[0]);
@@ -455,5 +476,5 @@ async function boot() {
   const age = S.live ? Date.now() - Date.parse(S.live.fetchedAt) : 1e12; if (!Q.has("nolive") && navigator.onLine !== false && age > 20 * 60e3) liveRefresh(false);
 }
 const T = createTools({ S, esc, fold, field, sel, seg, pill, toast, probBar, render: () => render(), patch, rebuild: () => rebuild(), animate: animateBars });
-const X = createExpert({ S, esc, fold, field, sel, seg, pill, toast, render: () => render(), topRows: () => topRows(), header, subnav: () => subnav("experte"), gTitle, rgHint });
+const X = createExpert({ S, esc, fold, field, sel, seg, pill, toast, render: () => render(), topRows: () => topRows(), header, subnav: () => subnav("experte"), gTitle, rgHint, datePicker, gameDays, gDay, pickResolved, inPick });
 boot();

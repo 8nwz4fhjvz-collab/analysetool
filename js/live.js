@@ -14,6 +14,36 @@ export function zonedToInstant(day, time, tz) { const [y, m, d] = day.split("-")
 export function berlinTs(date) { const p = parts(date, BER); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`; }
 export function berlinToday(now = new Date()) { const p = parts(now, BER); return `${p.year}-${p.month}-${p.day}`; }
 export function addDays(iso, n) { return new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) + n * 864e5).toISOString().slice(0, 10); }
+const WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+/** Wochentag + Datum, z. B. „Sa 05.12.“ (ohne Heute/Morgen). */
+export function dayName(iso) { return WD[new Date(iso + "T12:00:00Z").getUTCDay()] + " " + iso.slice(8, 10) + "." + iso.slice(5, 7) + "."; }
+/** „Heute“ / „Morgen“ / „Sa 05.12.“ relativ zu today (YYYY-MM-DD, Berlin). */
+export function dayLabel(iso, today) { if (iso === today) return "Heute"; if (iso === addDays(today, 1)) return "Morgen"; return dayName(iso); }
+/** Berliner Kalendertag der Anstoßzeit. Snapshot-Zeiten („YYYY-MM-DD HH:MM“) sind bereits Berlin-Ortszeit;
+ *  ISO-Zeiten mit Z/Offset und Date-Objekte werden nach Europe/Berlin umgerechnet. NFL nach Mitternacht zählt zum neuen Berliner Tag. */
+export function gameDay(ts) {
+  if (ts instanceof Date) return berlinToday(ts);
+  const s = String(ts || "").trim(); if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const naive = s.match(/^(\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}/); const tail = s.slice(10).replace(/^\.\d+/, "");
+  if (naive && !/[zZ]$/.test(tail) && !/[+-]\d{2}:?\d{2}$/.test(tail)) return naive[1];
+  const d = Date.parse(s); return isFinite(d) ? berlinToday(new Date(d)) : null;
+}
+/** Datumsauswahl: pick ist null/„today“ (Standard), „tomorrow“, „all“ oder ein Kalendertag.
+ *  Ist „Heute“ leer, sprung zum nächsten Tag mit Spielen (jumped + Hinweis). Ein ausdrücklich gewählter leerer Tag bleibt stehen. */
+export function resolvePickDay(today, days, pick) {
+  const ds = (days || []).slice().sort();
+  if (pick === "all") return { day: "all", all: true, jumped: false, hint: "" };
+  const want = (!pick || pick === "today") ? today : pick === "tomorrow" ? addDays(today, 1) : pick;
+  if (ds.includes(want)) return { day: want, all: false, jumped: false, hint: "" };
+  const isDefault = !pick || pick === "today" || pick === today;
+  if (isDefault) {
+    const next = ds.find((d) => d > today) || ds[0] || null;
+    if (next) return { day: next, all: false, jumped: true, hint: "Heute keine Spiele – gezeigt wird " + dayName(next) };
+    return { day: today, all: false, jumped: false, hint: "Heute keine Spiele." };
+  }
+  return { day: want, all: false, jumped: false, hint: "An diesem Tag stehen keine Spiele im Plan." };
+}
 export function windowOf(now = new Date()) { const t = berlinToday(now); return { from: t + " 00:00", to: addDays(t, 7) + " 00:00", today: t }; }
 
 /* ---------- CSV ---------- */

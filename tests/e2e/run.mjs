@@ -83,10 +83,10 @@ test("Ampeln: Value- und Datenfarben nach Schwellen", async () => {
   await p.click('.seg button:has-text("Value")'); await p.waitForTimeout(200); const v = (await p.locator(".card .pill").allInnerTexts()).filter((t) => /Value|prüfen|kein Value/.test(t)); assert(v.length > 3, "Value-Pillen " + v.length); await ctx.close();
 });
 test("Top-Tipps: Sortierung, Filter, Mindest-Wahrscheinlichkeit", async () => {
-  const ctx = await newCtx(); const p = await open(ctx, "?nolive&nosw", "#/tipps"); await p.waitForSelector(".card");
+  const ctx = await newCtx(); const p = await open(ctx, "?nolive&nosw", "#/tipps"); await p.waitForSelector(".daypick"); await p.click('.chip[data-v="all"]'); await p.waitForSelector(".card");
   const first = async () => parseInt((await p.locator(".card .labels .top").first().innerText()).match(/(\d+) %/)[1]); const a = await first(); assert(a >= 60, "höchste Wahrscheinlichkeit zuerst " + a);
   const n20 = await p.locator(".card").count(); eq(n20, 20, "Top 20"); await p.click('details[data-fold=tfilter] summary'); await p.click('.seg button:has-text("Top 50")'); await p.waitForTimeout(200); await p.click('details[data-fold=tfilter] summary').catch(() => {}); assert((await p.locator(".card").count()) === 50, "Top 50");
-  await p.click("[data-act=tsp][data-v=nfl]"); await p.waitForTimeout(200); const names = await p.locator(".card .meta").allInnerTexts(); assert(names.length === 14 && names.every((t) => /NFL/.test(t)), "nur NFL " + names.length);
+  await p.click('.chip[data-v="all"]'); await p.waitForTimeout(200); await p.click("[data-act=tsp][data-v=nfl]"); await p.waitForTimeout(200); const names = await p.locator(".card .meta").allInnerTexts(); assert(names.length === 14 && names.every((t) => /NFL/.test(t)), "nur NFL " + names.length);
   await p.click("[data-act=tsp][data-v=alle]"); if (!(await p.locator("details[data-fold=tfilter]").evaluate((d) => d.open))) await p.click('details[data-fold=tfilter] summary'); await p.fill("#f-tmin", "80"); await p.dispatchEvent("#f-tmin", "change"); await p.waitForTimeout(250);
   const n80 = await p.locator(".card").count(); assert(n80 > 0 && n80 < 50, "Filter ≥ 80 %: " + n80); await ctx.close();
 });
@@ -500,6 +500,35 @@ test("Screenshots Tippexperte: Sicher, Value, Schein, Zeugnis – iPhone-Viewpor
     await p.evaluate(() => { location.hash = "#/experte/value"; }); await p.waitForSelector(".xnovalue"); await shot(p, "72_experte_value_" + m);
     await p.evaluate(() => { location.hash = "#/experte/schein"; }); await p.waitForSelector(".xverdict"); await scrollTo(p, 300); await shot(p, "73_experte_schein_" + m);
     await p.evaluate(() => { location.hash = "#/experte/zeugnis"; }); await p.waitForTimeout(400); await scrollTo(p, 300); await shot(p, "74_experte_zeugnis_" + m); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close(); }
+});
+
+
+test("Datumsauswahl: Chips Heute/Morgen/Wochentag mit Zähler, Datumsfeld, Alle; Experte teilt die Auswahl; Kombis nur am gewählten Tag; nach Neustart wieder Heute; Sprung wenn Heute leer", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/tipps"); await p.waitForSelector(".daypick");
+  eq(await p.locator('.chip[data-v="today"]').getAttribute("aria-pressed"), "true", "Standard Heute");
+  const nH = +(await p.locator('.chip[data-v="today"] .n').innerText()); assert(nH > 0, "Zähler Heute " + nH);
+  assert(await p.locator('.chip[data-v="tomorrow"]').isVisible(), "Chip Morgen");
+  assert(await p.locator('.chip:has-text("Sa 05.12.")').count(), "Wochentag+Datum");
+  await p.click('.chip[data-v="tomorrow"]'); await p.waitForTimeout(300);
+  eq(await p.locator('.chip[data-v="tomorrow"]').getAttribute("aria-pressed"), "true", "Morgen aktiv");
+  const meta = await p.locator(".card .meta").allInnerTexts(); assert(meta.length, "Karten Morgen"); assert(meta.every((t) => /Do 03\.12/.test(t)), "nur Donnerstag: " + meta[0]);
+  await p.fill("#f-pdate", "2026-12-05"); await p.dispatchEvent("#f-pdate", "change"); await p.waitForTimeout(300);
+  eq(await p.locator('.chip[data-v="2026-12-05"]').getAttribute("aria-pressed"), "true", "Sa aus dem Datumsfeld");
+  const meta2 = await p.locator(".card .meta").allInnerTexts(); assert(meta2.every((t) => /Sa 05\.12/.test(t)), "nur Samstag");
+  await tab(p, "Experte"); await p.waitForSelector(".daypick"); eq(await p.locator('.chip[data-v="2026-12-05"]').getAttribute("aria-pressed"), "true", "Experte übernimmt den Tag");
+  await p.waitForSelector(".xtip"); const xt = await p.locator(".xtip .meta").allInnerTexts(); assert(xt.length, "Tipps Sa"); assert(xt.every((t) => /Sa 05\.12/.test(t)), "Experte nur Sa: " + xt[0]);
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf Experte");
+  await p.click('.seg button[data-act=sub][data-v="schein"]'); await p.waitForTimeout(400);
+  const kinds = await p.locator("article.card .meta span").allInnerTexts();
+  if (kinds.length) { const days = kinds.map((k) => (k.match(/Sa 05\.12|Do 03\.12|Fr 04\.12|Mi 02\.12|So 06\.12/) || [])[0]).filter(Boolean); assert(days.every((d) => d === "Sa 05.12."), "Kombis nur am gewählten Tag: " + kinds.join("; ")); }
+  await p.reload(); await p.waitForSelector("html[data-ready]"); await p.evaluate(() => { location.hash = "#/tipps"; }); await p.waitForSelector(".daypick");
+  eq(await p.locator('.chip[data-v="today"]').getAttribute("aria-pressed"), "true", "nach Neustart wieder Heute");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+  const c2 = await newCtx({ auto: true, now: new Date("2026-12-01T12:00:00+01:00") }); const q = await open(c2, AU, "#/tipps"); await q.waitForSelector(".daypick");
+  const hint = await q.locator(".hint.xjump").innerText(); assert(/Heute keine Spiele/.test(hint) && /Mi 02\.12/.test(hint), "Sprung-Hinweis: " + hint);
+  eq(await q.locator('.chip[data-v="tomorrow"]').getAttribute("aria-pressed"), "true", "nächster Spieltag ist Morgen (Mi 02.12.)");
+  eq(await q.locator('.chip[data-v="today"]').getAttribute("aria-pressed"), "false", "Heute nicht aktiv");
+  eq(q.errs.length, 0, "Fehler Sprung " + q.errs); await c2.close();
 });
 
 ({ srv, url: BASE } = await serve(0));
