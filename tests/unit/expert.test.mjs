@@ -1,0 +1,80 @@
+import test from "node:test"; import assert from "node:assert/strict";
+import * as E from "../../js/expert.js"; import * as M from "../../js/model.js";
+const near = (a, b, t = 1e-9, m = "") => assert.ok(Math.abs(a - b) <= t, `${m} ${a} ≠ ${b}`);
+const fbRow = (o = {}) => ({ g: { sp: "fb", h: "L|A", a: "L|B", ts: "2026-12-05 15:30", odds: [1.8, 3.8, 4.6], ...o.g }, lh: 1.6, la: 1.0, rho: -0.05, o: o.o || [0.53, 0.25, 0.22], praw: o.praw || [0.58, 0.23, 0.19], warn: o.warn || [] });
+const nflRow = (o = {}) => ({ g: { sp: "nfl", h: "DET", a: "ATL", ts: "2026-12-06 19:00", mk: -5.5, tot: 47.5, ...o.g }, mg: 5.0, exp: 46.8, mgRaw: 3.2, expRaw: 44.0, warn: o.warn || [], dSp: o.dSp, dTot: o.dTot });
+
+test("settle: alle Märkte inkl. Push und halbe Linien", () => {
+  assert.equal(E.settle("1x2:0", 2, 1), 1); assert.equal(E.settle("1x2:1", 1, 1), 1); assert.equal(E.settle("1x2:2", 1, 1), 0);
+  assert.equal(E.settle("dc:1X", 1, 1), 1); assert.equal(E.settle("dc:X2", 2, 1), 0); assert.equal(E.settle("dc:12", 0, 0), 0);
+  assert.equal(E.settle("ml:h", 24, 21), 1); assert.equal(E.settle("ml:a", 20, 20), null);
+  assert.equal(E.settle("ah:h:-3", 24, 21), null); assert.equal(E.settle("ah:h:-3.5", 24, 21), 0); assert.equal(E.settle("ah:a:3.5", 24, 21), 1); assert.equal(E.settle("ah:a:1.5", 0, 1), 1);
+  assert.equal(E.settle("ou:2.5:o", 2, 1), 1); assert.equal(E.settle("ou:2.5:u", 2, 1), 0); assert.equal(E.settle("ou:44:o", 24, 20), null);
+  assert.equal(E.settle("tt:h:20.5:o", 24, 3), 1); assert.equal(E.settle("tt:a:20.5:u", 24, 3), 1); assert.equal(E.settle("btts:y", 1, 1), 1); assert.equal(E.settle("btts:n", 1, 0), 1);
+});
+test("Labels auf Deutsch, Familien und Seiten", () => {
+  const nm = { h: "Lions", a: "Falcons" }; assert.equal(E.label("ah:a:3.5", nm, "nfl"), "Falcons +3,5 (Handicap)"); assert.equal(E.label("ou:40.5:o", nm, "nfl"), "Über 40,5 Punkte");
+  assert.equal(E.label("tt:h:1.5:u", nm, "fb"), "Lions unter 1,5 Tore (Teamtotal)"); assert.equal(E.label("dc:X2", nm), "Remis oder Falcons (Doppelte Chance)"); assert.equal(E.family("ml:h"), "Sieger"); assert.equal(E.sideOf("dc:1X"), "h"); assert.equal(E.sideOf("ou:2.5:o"), "both");
+});
+test("Fußball: alle Märkte aus EINER Verteilung, 1X2 = gemischtes Ziel, Gegenseiten summieren zu 1", () => {
+  const t = [0.53, 0.25, 0.22]; const c = E.distFb(1.6, 1.0, -0.05, t); const p = (id) => E.probAll(c, [id]);
+  near(p("1x2:0"), t[0], 1e-9); near(p("1x2:1"), t[1], 1e-9); near(p("dc:1X"), t[0] + t[1], 1e-9); near(p("dc:12"), 1 - t[1], 1e-9);
+  for (const L of [0.5, 1.5, 2.5, 3.5]) near(p("ou:" + L + ":o") + p("ou:" + L + ":u"), 1, 1e-9); near(p("ah:h:-1.5") + p("ah:a:1.5"), 1, 1e-9); near(p("btts:y") + p("btts:n"), 1, 1e-9);
+  near(p("tt:h:0.5:o") + p("tt:h:0.5:u"), 1, 1e-9); const g = M.rescaleGrid(M.grid(1.6, 1.0, -0.05), t); near(p("ou:2.5:o"), M.overP(g, 2.5), 1e-6, "wie rescaleGrid");
+  const j = E.probAll(c, ["1x2:0", "ou:2.5:o"]); assert.ok(j < Math.min(p("1x2:0"), p("ou:2.5:o"))); let man = 0; for (let x = 0; x < g.length; x++) for (let y = 0; y < g.length; y++) if (x > y && x + y > 2) man += g[x][y]; near(j, man, 1e-6, "Same-Game = Matrixsumme");
+});
+test("NFL: Margin × Total, Seiten summieren zu 1, Teamtotals konsistent zu Spread und Total", () => {
+  const c = E.distNfl(3, 45); const p = (id) => E.probAll(c, [id]);
+  near(p("ml:h") + p("ml:a"), 1, 1e-9); near(p("ah:h:-3.5") + p("ah:a:3.5"), 1, 1e-9); near(p("ou:45.5:o") + p("ou:45.5:u"), 1, 1e-9); near(p("tt:h:23.5:o") + p("tt:h:23.5:u"), 1, 1e-6);
+  assert.ok(p("ml:h") > 0.55 && p("ml:h") < 0.65, "Heim +3 gewinnt ~59 %"); assert.ok(p("ah:h:3.5") > p("ah:h:-3.5")); assert.ok(p("tt:h:24.5:o") < p("tt:h:20.5:o"));
+  const pm = M.marginPmf(3, 13.5, true); const cv = M.cover(pm, -3.5); near(p("ah:h:-3.5"), cv[0] / (cv[0] + cv[2]), 2e-3, "Spread wie Modell");
+});
+test("evalGame: Spanne enthält p, lohnt-ab ≥ Fair-Quote, Buchmacherquote nur wo bekannt", () => {
+  for (const r of [fbRow(), nflRow()]) { const ev = E.evalGame(r, { key: "k", nm: { h: "H", a: "A" } }); assert.ok(ev.length > 15);
+    for (const t of ev) { assert.ok(t.lo <= t.p + 1e-9 && t.p <= t.hi + 1e-9, t.id); assert.ok(t.minOdds >= t.fair - 1e-9); if (t.odds) assert.ok(/^(1x2|ah|ou)/.test(t.id)); } }
+  const nf = E.evalGame(nflRow(), { key: "k", nm: { h: "H", a: "A" } }); const main = nf.find((t) => t.id === "ah:h:-5.5"); assert.equal(main.odds, 1.909); assert.ok(main.assumed); assert.equal(nf.find((t) => t.id === "ml:h").odds, null);
+});
+test("Einstufung: Warnungen und Spanne", () => {
+  assert.equal(E.rate(0.85, 0.8, false, false).k, "solide"); assert.equal(E.rate(0.85, 0.8, false, true).k, "riskant"); assert.equal(E.rate(0.85, 0.8, true, false).k, "weg"); assert.equal(E.rate(0.55, 0.45, false, false).k, "weg");
+  const w = E.warnsFor(nflRow({ dSp: 4.2 }), "ah:h:-5.5", { qb: { h: { p: 0.8, name: "Goff" } } }); assert.ok(w.hard.some((x) => /Goff/.test(x))); assert.ok(w.soft.some((x) => /Modellabweichung/.test(x)));
+  const w2 = E.warnsFor(nflRow(), "ou:47.5:o", { qb: { a: { p: 0.3, name: "Penix" } } }); assert.ok(w2.soft.some((x) => /QB-Status unklar/.test(x)));
+  assert.ok(E.warnsFor(fbRow({ warn: ["kein Rating: X"] }), "1x2:0").hard.length === 1);
+});
+test("Sichere Tipps: ein Bein je Spiel, Quotengrenze, keine Finger-weg-Beine; Value ohne Beleg leer", () => {
+  const a = E.evalGame(fbRow(), { key: "a", nm: { h: "H", a: "A" } }), b = E.evalGame(nflRow(), { key: "b", nm: { h: "H", a: "A" } }); const s = E.safePicks([...a, ...b], { pMax: 1 / 1.2 });
+  assert.equal(s.length, 2); assert.ok(s.every((t) => t.p <= 1 / 1.2 + 1e-9 && t.rating.k !== "weg"));
+  const v = E.valuePicks([...a, ...b]); assert.equal(v.proven, false); assert.equal(v.picks.length, 0); const v2 = E.valuePicks([...a, ...b], { minEdge: -1 }); assert.ok(v2.picks.length > 0);
+});
+test("Einsatz: kein Vorteil → 0; Vorteil → viertel Kelly mit harter Obergrenze 1 %", () => {
+  assert.equal(E.stake(0.5, 1.9, 100).eur, 0); const s = E.stake(0.6, 2.0, 1000); near(s.full, 0.2, 1e-9); assert.equal(s.f, 0.01); assert.ok(s.capped); assert.equal(s.eur, 10);
+  const s2 = E.stake(0.52, 2.0, 1000); near(s2.f, 0.04 * 0.25, 1e-9);
+});
+test("Schein: verschiedene Spiele multiplizieren, gleiches Spiel gemeinsam, Marge und schwächstes Bein", () => {
+  const ra = fbRow(), rb = nflRow(); const Da = E.dists(ra), Db = E.dists(rb); const ea = E.evalGame(ra, { key: "a", nm: { h: "H", a: "A" } }, Da), eb = E.evalGame(rb, { key: "b", nm: { h: "H", a: "A" } }, Db);
+  const L1 = { ...ea.find((t) => t.id === "dc:1X"), cells: Da, odds: 1.25 }, L2 = { ...eb.find((t) => t.id === "ah:a:15.5"), cells: Db, odds: 1.2 };
+  const ev = E.slipEval([L1, L2]); near(ev.P, L1.p * L2.p, 1e-9); near(ev.prodOdds, 1.5, 1e-9); near(ev.marginEst, ev.fair / 1.5 - 1, 1e-9); assert.equal(ev.weakest.id, L2.lo < L1.lo ? L2.id : L1.id);
+  const L3 = { ...ea.find((t) => t.id === "ou:2.5:o"), cells: Da }; const sg = E.slipEval([{ ...ea.find((t) => t.id === "1x2:0"), cells: Da }, L3], { totalOdds: 3.2 }); assert.ok(sg.sgp); near(sg.P, E.probAll(Da.mix, ["1x2:0", "ou:2.5:o"]), 1e-9); near(sg.odds, 3.2, 1e-9);
+  assert.ok(sg.parts[0].corr > 1, "Heimsieg und Über 2,5 positiv korreliert"); const vd = E.verdict(sg, [L1, L3]); assert.ok(vd.lines.some((x) => /Same-Game/.test(x)));
+});
+test("Vorschläge: 2er bis 5er nur aus soliden Beinen, je Spiel ein Bein; Same-Game-Builder mit verschiedenen Märkten", () => {
+  const rows = [0, 1, 2, 3, 4, 5].map((i) => fbRow({ g: { h: "L|H" + i, a: "L|A" + i } })); const all = [], byKey = new Map(), cells = new Map();
+  rows.forEach((r, i) => { const D0 = E.dists(r); const ev = E.evalGame(r, { key: "k" + i, nm: { h: "H", a: "A" } }, D0); all.push(...ev); byKey.set("k" + i, ev); cells.set("k" + i, D0); });
+  const s = E.safePicks(all, { pMax: 1 / 1.2 }); const sg = E.suggestSlips(s, byKey, cells); assert.ok(sg.length >= 4); for (const x of sg.filter((y) => /er-Kombi/.test(y.kind))) { assert.equal(new Set(x.legs.map((l) => l.key)).size, x.legs.length); assert.ok(x.legs.length <= 5); assert.ok(x.legs.every((l) => l.rating.k === "solide")); }
+  const b = sg.find((x) => x.kind === "Same-Game-Builder"); if (b) { assert.equal(new Set(b.legs.map((l) => l.key)).size, 1); assert.equal(new Set(b.legs.map((l) => l.fam)).size, b.legs.length); }
+});
+test("Zeugnis: Abrechnung protokollierter Tipps, Verlängerung nur 1X2, ROI nur mit Quote, Tages-3er", () => {
+  const preds = [
+    { key: "1", sp: "fb", ts: "2026-12-01 15:30", hg: 2, ag: 0, ex: { tips: [{ m: "safe", id: "dc:1X", p: 0.8, lo: 0.75, hi: 0.85, r: "solide", o: null }] } },
+    { key: "2", sp: "fb", ts: "2026-12-01 18:30", hg: 1, ag: 1, ex: { tips: [{ m: "safe", id: "ou:3.5:u", p: 0.75, lo: 0.72, hi: 0.8, r: "solide", o: null }] } },
+    { key: "3", sp: "nfl", ts: "2026-12-01 19:00", hg: 20, ag: 27, ex: { tips: [{ m: "safe", id: "ah:h:5.5", p: 0.7, lo: 0.71, hi: 0.75, r: "solide", o: 1.909, oa: true }] } },
+    { key: "4", sp: "fb", ts: "2026-12-02 20:45", hg: 2, ag: 2, et: true, ex: { tips: [{ m: "safe", id: "ou:2.5:o", p: 0.6, lo: 0.55, hi: 0.65, r: "riskant" }, { m: "safe", id: "dc:X2", p: 0.6, lo: 0.55, hi: 0.65, r: "riskant" }] } },
+    { key: "5", sp: "fb", ts: "2026-12-09 20:45", ex: { tips: [{ m: "safe", id: "dc:X2", p: 0.6, lo: 0.55, hi: 0.65, r: "riskant" }] } } ];
+  const r = E.report(preds); assert.equal(r.all.n, 4); assert.equal(r.solide.n, 3); near(r.solide.hit, 2 / 3, 1e-9); assert.equal(r.riskant.n, 1, "n.V.: nur Doppelte Chance zählt"); assert.equal(r.all.nBets, 1); near(r.all.roi, -1, 1e-9); assert.ok(r.all.assumed);
+  assert.equal(r.combo3.n, 1); assert.equal(r.combo3.hit, 0); assert.equal(r.open, 1); near(r.all.brier, ((0.8 - 1) ** 2 + (0.75 - 1) ** 2 + 0.7 ** 2 + (0.6 - 1) ** 2) / 4, 1e-9);
+});
+test("Begründung: Puffer, Ränge und Kontext", () => {
+  const r = nflRow(); const cmp = { groups: [{ rows: [{ id: "pf", h: { rank: [3, 32], txt: "29,4" }, a: { rank: [26, 32], txt: "19,5" } }, { id: "pa", h: { rank: [10, 32] }, a: { rank: [28, 32] } }, { id: "tot", h: { txt: "52,9" }, a: { txt: "45,5" } }] }] };
+  const s = E.reasonNfl({ id: "ah:h:-1.5" }, r, cmp, { nm: { h: "Lions", a: "Falcons" } }); assert.match(s, /Puffer zur fairen Linie \+3,5/); assert.match(s, /Offense Lions #3 gegen Defense Falcons #28/);
+  const t = E.reasonNfl({ id: "ou:37.5:o" }, r, cmp, { nm: { h: "Lions", a: "Falcons" }, wx: [20, 30, 0] }); assert.match(t, /Wind 20 mph/); assert.match(t, /Gesamtpunkte/);
+  const f = E.reasonFb({ id: "1x2:0" }, fbRow(), { nm: { h: "A", a: "B" }, rk: { h: { att: 2, def: 4, n: 18 }, a: { att: 15, def: 16, n: 18 } }, fx: { form_h: 1.2, form_a: -0.8, absA_a: 2 } }); assert.match(f, /Angriff A Rang 2 gegen Abwehr B Rang 16/); assert.match(f, /Ausfälle/);
+});

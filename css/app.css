@@ -207,3 +207,20 @@ table.heatt th, table.heatt td { padding-right: 5px; } table.heatt td.hc { paddi
 .cmp-h2h { font-size: 13.5px; margin: 4px 0; } .cmp-list { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--text2); }
 
 .hint.rg { font-size: 12px; opacity: .85; margin-top: 12px; }
+
+/* Tippexperte */
+.xtip .xleg { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 17px; }
+.xtip .xleg b { overflow-wrap: anywhere; }
+.xnums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.xnums > div { background: var(--surface2); border-radius: var(--radius-s); padding: 8px 6px; min-width: 0; text-align: center; }
+.xnums b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.xnums span { display: block; font-size: 11.5px; color: var(--text3); }
+.xwhy { font-size: 14px; color: var(--text2); overflow-wrap: anywhere; }
+.xwarn { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--y); }
+.xlegs { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.xlrow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.xlrow > div { flex: 1 1 auto; min-width: 0; } .xlrow b { display: block; font-size: 15px; overflow-wrap: anywhere; } .xlrow small { display: block; font-size: 12.5px; color: var(--text3); overflow-wrap: anywhere; }
+.xverdict { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; line-height: 1.45; }
+.xh3 { font-size: 15px; margin: 14px 0 6px; }
+.xteaser { width: 100%; text-align: left; border: 0; cursor: pointer; font: inherit; color: var(--text); min-height: 44px; }
+@media (max-width: 360px) { .xnums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

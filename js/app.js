@@ -5,11 +5,12 @@ import * as LV from "./live.js";
 import * as C from "./calc.js";
 import * as NC from "./nflcmp.js";
 import { createTools } from "./tools.js";
+import { createExpert } from "./expertui.js";
 
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.5.0";
+const APP_VERSION = "1.6.0";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -19,8 +20,8 @@ const S = {
   ui: { day: null, dsort: "time", dcomp: "alle", dgroup: true, tsort: "top", trange: "all", tsp: "alle", tcomp: "alle", tmin: "0", tclean: false, tn: "20", tline: "2.5", tside: "Über", tmore: false, fbH: "", fbA: "", fbCmp: "auto", fbLg: "", nflH: "", nflA: "", tmLg: "", tmSp: "fb", logView: "all", installHide: false },
   open: new Set(), ctx: new Map(), scroll: {}, foldState: {}, lastSub: {},
 };
-const AREAS = [["heute", "Heute"], ["tipps", "Top-Tipps"], ["analyse", "Analyse"], ["quoten", "Quoten"], ["mehr", "Mehr"]];
-const SUBS = { analyse: [["spiel", "Spiel"], ["fussball", "Fußball"], ["nfl", "NFL"], ["teams", "Teams"], ["werkzeuge", "Werkzeuge"]], quoten: [["rechner", "Rechner"], ["tracker", "Tracker"], ["log", "Prognose-Log"]], mehr: [["anleitung", "Anleitung"], ["daten", "Daten & Live"], ["methodik", "Methodik"]] };
+const AREAS = [["heute", "Heute"], ["tipps", "Top-Tipps"], ["experte", "Experte"], ["analyse", "Analyse"], ["quoten", "Quoten"], ["mehr", "Mehr"]];
+const SUBS = { experte: [["tipps", "Sicher"], ["value", "Value"], ["schein", "Schein"], ["zeugnis", "Zeugnis"]], analyse: [["spiel", "Spiel"], ["fussball", "Fußball"], ["nfl", "NFL"], ["teams", "Teams"], ["werkzeuge", "Werkzeuge"]], quoten: [["rechner", "Rechner"], ["tracker", "Tracker"], ["log", "Prognose-Log"]], mehr: [["anleitung", "Anleitung"], ["daten", "Daten & Live"], ["methodik", "Methodik"]] };
 
 /* ============================ Kleine Helfer ============================ */
 function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms); }
@@ -42,6 +43,7 @@ function animateBars(root = document) { requestAnimationFrame(() => requestAnima
 const ICONS = {
   heute: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></g>',
   tipps: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l2.5 5 5.5.8-4 3.9.9 5.5L12 16.6 7.1 19.2l.9-5.5-4-3.9 5.5-.8z"/></g>',
+  experte: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></g>',
   analyse: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V11M12 20V5M19 20v-6"/></g>',
   quoten: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="17" height="11" rx="3"/><circle cx="12" cy="12" r="2.4"/></g>',
   mehr: '<g fill="currentColor"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></g>',
@@ -147,7 +149,9 @@ function viewTipps() {
   const valTxt = (r) => (u.tsort === "top" ? P(r.pTop, 0) : u.tsort === "edge" ? (r.edge === null ? "–" : SG(r.edge * 100, 1) + " %") : u.tsort === "ou" ? (sideO ? "Über " : "Unter ") + D(r.line, 1) + ": " + P(pp(r), 0) : D(r.exp, 2) + (r.g.sp === "nfl" ? " Pkt." : " Tore"));
   const extra = (r) => (u.tsort === "ou" ? valTxt(r) : u.tsort === "edge" || u.tsort === "exp" ? colName + ": " + valTxt(r) : undefined);
   const pick = sel("f-tpick", [["", "Spiel wählen …"], ...cs.map((c) => ({ group: S.model.compName(c), items: all.filter((r) => r.g.comp === c && r.g.ts.slice(0, 10) >= S.today).map((r) => [r.g.id, S.model.fmtTs(r.g.ts) + " · " + gTitle(r.g)]) }))], "");
+  const xn = X.teaser();
   return `${header("Top-Tipps", "Alle anstehenden Spiele durchgerechnet")}<div class="stack">
+  <button type="button" class="callout xteaser" data-act="area" data-v="experte"><b>Tippexperte:</b> ${xn ? xn + " „solide“ Beine in den nächsten 3 Tagen, Schein-Assistent und Zeugnis" : "heute kein solides Bein – ehrliche Antwort, Schein-Assistent und Zeugnis"} →</button>
   ${seg([["top", "Sicher"], ["edge", "Value"], ["ou", "Über/Unter"], ["exp", "Tore"]], u.tsort, "tsort")}
   ${seg([["today", "Heute"], ["d3", "3 Tage"], ["all", "Alle"]], u.trange, "trange")}
   ${seg([["alle", "Fußball + NFL"], ["fb", "Fußball"], ["nfl", "NFL"]], u.tsp, "tsp")}
@@ -288,7 +292,7 @@ async function viewLog() {
 /* ---------- Mehr ---------- */
 function viewAnleitung() {
   return `${header("Mehr", "Anleitung")}<div class="stack">${subnav("mehr")}
-  <section class="sect"><h2>So gehst du vor</h2><ol class="steps"><li><b>Heute ansehen</b><p>Jedes Spiel des Tages als Karte: Uhrzeit, Teams, Wahrscheinlichkeitsleiste, Tipp und Ampeln. ‹ Vortag und Folgetag › blättern durch die Spieltage.</p></li><li><b>Top-Tipps filtern</b><p>Alle anstehenden Spiele nach sicherstem Tipp, Value, Über/Unter oder erwarteten Toren sortieren.</p></li><li><b>Details öffnen</b><p>„Details“ zeigt Zusatzzahlen, „Vollanalyse“ lädt das Spiel unter Analyse mit allen Märkten.</p></li><li><b>Nichts eintragen</b><p>Faktoren (Form, Ruhetage, Reise, Tabelle, H2H, Wetter, Ausfälle, QB-Status), Quoten, Ergebnisse und das Prognose-Log füllen sich automatisch. Abzulesen unter Mehr › Daten & Live › Automatik.</p></li><li><b>Optional überschreiben</b><p>Im Spieldetail unter „Einflussfaktoren“ lässt sich jeder Auto-Wert ersetzen; „Auto“ und „manuell“ stehen je Wert dabei. Ergebnisse lassen sich im Prognose-Log überschreiben.</p></li></ol></section>
+  <section class="sect"><h2>So gehst du vor</h2><ol class="steps"><li><b>Heute ansehen</b><p>Jedes Spiel des Tages als Karte: Uhrzeit, Teams, Wahrscheinlichkeitsleiste, Tipp und Ampeln. ‹ Vortag und Folgetag › blättern durch die Spieltage.</p></li><li><b>Top-Tipps filtern</b><p>Alle anstehenden Spiele nach sicherstem Tipp, Value, Über/Unter oder erwarteten Toren sortieren.</p></li><li><b>Tippexperte fragen</b><p>Tab „Experte“: „Sicher“ zeigt je Spiel das stärkste Bein mit Chance, Spanne, Fair-Quote, Mindestquote, Begründung und Einstufung (solide / riskant / Finger weg). „Schein“ baut Kombi-Vorschläge und bewertet deinen eigenen Schein samt Bet-Builder (Beine mit Linie und Quote eintragen). „Zeugnis“ zeigt, wie gut die Tipps wirklich treffen. „Value“ bleibt leer, solange kein Value belegt ist.</p></li><li><b>Details öffnen</b><p>„Details“ zeigt Zusatzzahlen, „Vollanalyse“ lädt das Spiel unter Analyse mit allen Märkten.</p></li><li><b>Nichts eintragen</b><p>Faktoren (Form, Ruhetage, Reise, Tabelle, H2H, Wetter, Ausfälle, QB-Status), Quoten, Ergebnisse und das Prognose-Log füllen sich automatisch. Abzulesen unter Mehr › Daten & Live › Automatik.</p></li><li><b>Optional überschreiben</b><p>Im Spieldetail unter „Einflussfaktoren“ lässt sich jeder Auto-Wert ersetzen; „Auto“ und „manuell“ stehen je Wert dabei. Ergebnisse lassen sich im Prognose-Log überschreiben.</p></li></ol></section>
   <section class="sect"><h2>Ampelfarben</h2><div class="row">${pill({ t: "g", l: "Value 3–15 %" })}${pill({ t: "y", l: "knapp oder über 15 %" })}${pill({ t: "r", l: "kein Value" })}${pill({ t: "n", l: "keine Quote" })}</div><p>Value = Modell-Wahrscheinlichkeit × Quote − 1. Unter 3 % ist der Vorteil kaum von Rauschen zu trennen, über 15 % ist es meist ein Modellfehler: Quote und Teamnews prüfen.</p><div class="row">${pill({ t: "g", l: "Daten ok" })}${pill({ t: "y", l: "dünne Daten / ligenübergreifend / QB-Meldung" })}${pill({ t: "r", l: "Team ohne Rating" })}</div><p>Datenlage bei Fußball: Ratings und Spielzahl der Teams; bei NFL: Hinweis, wenn für das Spiel keine Auto-Daten (QB-Status) vorliegen.</p></section>
   ${fold("Auf dem iPhone installieren", `<ol class="steps"><li><b>In Safari öffnen</b><p>Die Adresse der App in Safari öffnen (nicht in einem In-App-Browser).</p></li><li><b>Teilen</b><p>Auf das Teilen-Symbol tippen und „Zum Home-Bildschirm“ wählen.</p></li><li><b>Starten</b><p>Die App öffnet danach im Vollbild, funktioniert offline mit dem letzten Stand und speichert Prognosen auf dem Gerät.</p></li></ol>`, { id: "inst" })}
   ${fold("Werkzeuge (Analyse › Werkzeuge)", `<ol class="steps"><li><b>Faktoren</b><p>Im Spieldetail unter „Einflussfaktoren“ stehen die Auto-Werte; ein eigener Wert überschreibt sie, die Prognose oben ändert sich sofort. Gewichte unter Werkzeuge › Gewichte (gelernte Gewichte sind dort markiert).</p></li><li><b>Eigener Fit</b><p>Ergebnisse einfügen oder Bundesliga/Premier League aus dem Snapshot laden, Teamstärken ansehen, Backtest starten.</p></li><li><b>eSports</b><p>Battle: echte Ergebnisse kommen automatisch (ESportsBattle). Valkyrie und Valhalla Cup: Liste einfügen, weil es keine freie Schnittstelle gibt.</p></li><li><b>Lernen</b><p>Läuft von selbst: Prognosen werden protokolliert, Ergebnisse (auch Verlängerung/Elfmeterschießen) abgeglichen, Kalibrierung und Faktorgewichte nachgelernt. Backtest, Closing-Line-Value und Sicherung stehen dort ebenfalls.</p></li></ol>`)}
@@ -365,7 +369,7 @@ async function render() {
   const { area, sub } = S.route; const key = area + "/" + sub; const y = window.scrollY; if (scrollKey) S.scroll[scrollKey] = y;
   let html = "";
   try {
-    if (area === "heute") html = viewHeute(); else if (area === "tipps") html = viewTipps();
+    if (area === "heute") html = viewHeute(); else if (area === "tipps") html = viewTipps(); else if (area === "experte") html = X.view(sub);
     else if (area === "analyse") html = sub === "spiel" ? viewSpiel() : sub === "fussball" ? viewFussball() : sub === "nfl" ? viewNflFree() : sub === "teams" ? viewTeams() : await viewWerkzeuge();
     else if (area === "quoten") html = sub === "rechner" ? viewRechner() : sub === "tracker" ? await viewTracker() : await viewLog();
     else html = sub === "anleitung" ? viewAnleitung() : sub === "daten" ? viewDaten() : viewMethodik();
@@ -405,7 +409,7 @@ async function onClick(e) {
     case "logDel": await S.store.preds.del(idOf(b)); if (await T.relearn()) rebuild(); render(); break;
     case "logClear": if (confirm("Alle gespeicherten Prognosen löschen?")) { await S.store.preds.clear(); await T.relearn(); rebuild(); render(); } break;
     case "export": download("analysetool-sicherung-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(await S.store.exportAll(), null, 1)); break;
-    default: await T.act(act, b, v); break;
+    default: if (!(await X.act(act, b, v))) await T.act(act, b, v); break;
     case "wipe": if (confirm("Prognosen, Wetten, eigene Quoten und gespeicherte Live-Daten von diesem Gerät löschen?")) { await S.store.clearAll(); S.ov = {}; S.live = null; S.settings = { theme: "auto" }; applyTheme(); await T.load(); rebuild(); toast("Lokale Daten gelöscht"); render(); } break;
   }
 }
@@ -413,6 +417,7 @@ async function onChange(e) {
   const t = e.target, id = t.id, u = S.ui;
   if (t.matches && t.matches("details")) return;
   if (await T.onChange(e)) return;
+  if (await X.onChange(e)) return;
   const map = { "f-dcomp": () => { u.dcomp = t.value; }, "f-ddate": () => { if (t.value) u.day = t.value; }, "f-dgroup": () => { u.dgroup = t.checked; }, "f-tcomp": () => { u.tcomp = t.value; }, "f-tmin": () => { u.tmin = t.value; }, "f-tline": () => { u.tline = t.value; }, "f-tclean": () => { u.tclean = t.checked; }, "f-fbh": () => { u.fbH = t.value; }, "f-fba": () => { u.fbA = t.value; }, "f-fbc": () => { u.fbCmp = t.value; }, "f-nh": () => { u.nflH = t.value; }, "f-na": () => { u.nflA = t.value; }, "f-tmlg": () => { u.tmLg = t.value; } };
   if (map[id]) { map[id](); render(); return; }
   if (id === "f-tpick" || id === "f-pick") { if (t.value !== "") nav("#/analyse/spiel/" + t.value); return; }
@@ -429,9 +434,9 @@ async function loadSnapshot() {
 /** Auto-Daten der Pipeline (gleiche Herkunft wie die Seite): Faktoren, Ergebnisse, Prognose-Log, Lernstand. Offline: zuletzt gespeicherter Stand. */
 async function loadAuto() {
   const get = async (f) => { try { const r = await fetch("data/" + f, { cache: "no-cache" }); if (r.ok) return await r.json(); } catch (e) { /* offline */ } return null; };
-  const [auto, results, learn, pl] = await Promise.all([get("auto.json"), get("results.json"), get("learn.json"), get("predlog.json")]);
-  let cache = await S.store.get("autoCache", null); const now = { auto: auto || (cache && cache.auto) || null, results: (results && results.results) || (cache && cache.results) || [], learn: learn || (cache && cache.learn) || null, predlog: (pl && pl.preds) || (cache && cache.predlog) || [], fresh: !!auto };
-  if (auto) { try { await S.store.set("autoCache", { auto, results: now.results, learn: now.learn, predlog: now.predlog }); } catch (e) { /* Speicher voll */ } }
+  const [auto, results, learn, pl, xbt] = await Promise.all([get("auto.json"), get("results.json"), get("learn.json"), get("predlog.json"), get("expert_bt.json")]);
+  let cache = await S.store.get("autoCache", null); const now = { auto: auto || (cache && cache.auto) || null, results: (results && results.results) || (cache && cache.results) || [], learn: learn || (cache && cache.learn) || null, predlog: (pl && pl.preds) || (cache && cache.predlog) || [], expertBt: xbt || (cache && cache.expertBt) || null, fresh: !!auto };
+  if (auto) { try { await S.store.set("autoCache", { auto, results: now.results, learn: now.learn, predlog: now.predlog, expertBt: now.expertBt }); } catch (e) { /* Speicher voll */ } }
   S.auto = now; S.autoFx = {}; if (now.auto) { for (const [k, v] of Object.entries(now.auto.fb || {})) S.autoFx["fb|" + k] = v; for (const [k, v] of Object.entries(now.auto.nfl || {})) S.autoFx["nfl|" + k] = v; }
 }
 async function boot() {
@@ -450,4 +455,5 @@ async function boot() {
   const age = S.live ? Date.now() - Date.parse(S.live.fetchedAt) : 1e12; if (!Q.has("nolive") && navigator.onLine !== false && age > 20 * 60e3) liveRefresh(false);
 }
 const T = createTools({ S, esc, fold, field, sel, seg, pill, toast, probBar, render: () => render(), patch, rebuild: () => rebuild(), animate: animateBars });
+const X = createExpert({ S, esc, fold, field, sel, seg, pill, toast, render: () => render(), topRows: () => topRows(), header, subnav: () => subnav("experte"), gTitle, rgHint });
 boot();

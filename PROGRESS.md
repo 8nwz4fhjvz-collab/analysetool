@@ -13,3 +13,6 @@ Fund im Betrieb: Ein wartender Zeitplan-Lauf checkte den Commit vom Auslösezeit
 
 ## 1.5.0 – offene Punkte aus 1.4.0 (03.12.2026)
 Heimvorteil je Liga: kein Beleg (Gewinn 0,185 ‰, Intervall enthält 0) → unverändert. Marktkonsistenz: `rescaleGrid` (Über 2,5: 0,6871 → 0,6853), 4 neue Unit-Tests. NFL: Wind (−0,25/mph über 8; Test-Log-Loss 0,69319 → 0,69094) und Ersatz-QB (2 Pkt. Spread; 0,69607 → 0,68926) belegt und eingebaut; Kälte/Niederschlag nur Hinweis; Playoffs/neutral nur Beschriftung. Fehler gefunden und behoben: NFL-Rohwerte erreichten `post()` in der App nicht (Warnlabel/Edge-Deckel/„reines Modell“). Durchgang im Handy-Viewport (16 Ansichten, DFB-Pokal, Dropdowns): kein Überlauf, keine Konsolenfehler; Formulierung „ROI“ bei Value korrigiert. Neue Tools: fb_hfa_backtest, fb_consistency_backtest, nfl_context_check.
+
+## 1.6.0 – Tippexperte (04.12.2026)
+Neuer Tab „Experte“ (Sicher, Value, Schein, Zeugnis): alle Märkte je Spiel aus einer marktgemischten Verteilung, Spanne, Fair-/Mindestquote, Begründung, Einstufung; Value nur mit Beleg (keiner: Fußball −10,3 %, NFL −5,3 % ROI im Test); Schein-Assistent mit Same-Game-Korrelation und ¼-Kelly (max. 1 %); Protokoll und Abrechnung in der Pipeline, Zeugnis + Backtest-Zeugnis. Tests: tests/unit/expert.test.mjs (12), 5 E2E-Tests, Screenshots screens/70_–74_.

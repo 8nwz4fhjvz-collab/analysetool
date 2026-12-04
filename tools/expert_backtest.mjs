@@ -1,0 +1,64 @@
+// Tippexperte: Belege für die Schwellen in js/expert.js (EXPERT) aus Walk-forward-Backtests mit DERSELBEN Bewertungslogik wie in der App.
+// Fußball: football-data (Eröffnungskurse 1X2/Über-Unter 2,5), Modell walk-forward, 1X2 mit FB_BLEND zum Markt gemischt, Matrix umgewichtet.
+// NFL: nflverse games.csv 2019+ (Schlusslinien und -preise), Elo + Teamschnitt, mit NFL_BLEND zur Linie gemischt (vereinfacht: ohne Wetter/QB/EPA).
+// Aufruf: node tools/expert_backtest.mjs  (~1–2 Min.)  → schreibt data/expert_bt.json (Anzeige „Zeugnis › Backtest“ in der App)
+import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url";
+import * as M from "../js/model.js"; import * as LV from "../js/live.js"; import * as C from "../js/calc.js"; import * as E from "../js/expert.js";
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."); const RAW = path.join(ROOT, "pipeline/data/raw");
+const t0 = Date.now(); const out = { generatedAt: new Date().toISOString(), note: "Walk-forward-Backtest der Tippexperten-Logik (tools/expert_backtest.mjs)" };
+const pf = (y, o) => (y === 1 ? o - 1 : y === 0.5 ? (o - 1) / 2 - 0.5 : y === null ? 0 : -1);
+const roi = (bets) => { const n = bets.length; if (!n) return { n: 0 }; const v = bets.map((b) => pf(b.y, b.o)); const r = v.reduce((a, x) => a + x, 0) / n; const ci = n >= 30 ? M.boot(v, 600, 4) : null; return { n, roi: +r.toFixed(4), ci: ci ? ci.map((x) => +x.toFixed(4)) : null, hit: +(bets.filter((b) => b.y === 1).length / n).toFixed(4) }; };
+const tier = (rs) => { const n = rs.length; if (!n) return { n: 0 }; const hit = rs.reduce((a, r) => a + r.y, 0) / n, pm = rs.reduce((a, r) => a + r.p, 0) / n; return { n, hit: +hit.toFixed(4), pm: +pm.toFixed(4), wl: M.wilson(Math.round(hit * n), n).map((x) => +x.toFixed(4)) }; };
+const calErr = (bins) => bins.length ? +(bins.reduce((a, b) => a + b.n * Math.abs(b.hit - b.pm), 0) / bins.reduce((a, b) => a + b.n, 0)).toFixed(4) : null;
+const binsR = (rs) => E.calibBins(rs).map((b) => ({ ...b, pm: +b.pm.toFixed(4), hit: +b.hit.toFixed(4) }));
+function study(games, label) {
+  // games: [{r, y(id) → settle, odds: {id: o}, day}]
+  const all = [], safe = [], val = [], safe12 = []; const cut = games[Math.floor(games.length * 0.6)].day;
+  for (const G of games) { const ev = E.evalGame(G.r, { key: G.key }); const res = (id) => E.settle(id, G.hg, G.ag);
+    for (const t of ev) { const y = res(t.id); if (y === null) continue; all.push({ p: t.p, pPure: t.pPure, y, lo: t.lo, test: G.day >= cut }); }
+    const s12 = E.safePicks(ev, { pMax: 1 / E.EXPERT.logMinOdds })[0]; if (s12) { const y = res(s12.id); if (y !== null) safe12.push({ p: s12.p, lo: s12.lo, y, test: G.day >= cut }); }
+    const s = E.safePicks(ev)[0]; if (s) { const y = res(s.id); if (y !== null) safe.push({ p: s.p, lo: s.lo, y, o: G.odds[s.id] || null, test: G.day >= cut, fam: s.fam }); }
+    for (const t of ev) { const o = G.odds[t.id]; if (!o) continue; const y = res(t.id); if (y === null) continue; val.push({ id: t.id, edge: t.p * o - 1, edgeLo: t.lo * o - 1, y, o, test: G.day >= cut, p: t.p }); } }
+  const hi = all.filter((r) => r.p >= 0.5); const bMix = binsR(hi), bPure = binsR(hi.filter((r) => r.pPure !== null).map((r) => ({ p: r.pPure, y: r.y })));
+  const tiers = {}; for (const thr of [0.6, 0.65, 0.7, 0.75, 0.8]) { tiers[thr] = { train: tier(safe.filter((r) => !r.test && r.lo >= thr)), test: tier(safe.filter((r) => r.test && r.lo >= thr)) }; }
+  const edges = {}; for (const e of [0, 0.02, 0.03, 0.05, 0.08]) edges[e] = { train: roi(val.filter((b) => !b.test && b.edge >= e)), test: roi(val.filter((b) => b.test && b.edge >= e)), loTrain: roi(val.filter((b) => !b.test && b.edgeLo >= e)), loTest: roi(val.filter((b) => b.test && b.edgeLo >= e)) };
+  const res = { games: games.length, legs: all.length, split: cut, calib: { mix: bMix, pure: bPure, errMix: calErr(bMix), errPure: calErr(bPure) }, safe: { all: tier(safe), tiers, withOdds: roi(safe.filter((r) => r.o)) }, safe12: { all: tier(safe12), solide: { train: tier(safe12.filter((r) => !r.test && r.lo >= E.EXPERT.safeMin)), test: tier(safe12.filter((r) => r.test && r.lo >= E.EXPERT.safeMin)) } }, value: edges };
+  console.log(`\n== ${label}: ${games.length} Spiele, ${all.length} Beine; Kalibrierfehler (p ≥ 50 %) Mix ${res.calib.errMix} / reines Modell ${res.calib.errPure}`);
+  for (const b of bMix) console.log(`  ${Math.round(b.lo * 100)}–${Math.round(b.hi * 100)} %: n ${b.n}, vorhergesagt ${(b.pm * 100).toFixed(1)} %, Treffer ${(b.hit * 100).toFixed(1)} %`);
+  console.log(`  Sichere Tipps (1 je Spiel): n ${res.safe.all.n}, vorhergesagt ${(res.safe.all.pm * 100).toFixed(1)} %, Treffer ${(res.safe.all.hit * 100).toFixed(1)} %; mit Quote: ROI ${res.safe.withOdds.n ? (res.safe.withOdds.roi * 100).toFixed(1) + " % (n " + res.safe.withOdds.n + ")" : "–"}`);
+  console.log(`  Sichere Tipps mit Fair-Quote ab ${E.EXPERT.logMinOdds} (Standard der App): solide Test n ${res.safe12.solide.test.n}, Treffer ${(res.safe12.solide.test.hit * 100).toFixed(1)} % (vorh. ${(res.safe12.solide.test.pm * 100).toFixed(1)}), Training n ${res.safe12.solide.train.n}, Treffer ${(res.safe12.solide.train.hit * 100).toFixed(1)} % (vorh. ${(res.safe12.solide.train.pm * 100).toFixed(1)})`);
+  for (const [k, v] of Object.entries(tiers)) console.log(`  untere Bandgrenze ≥ ${k}: Training n ${v.train.n} Treffer ${(v.train.hit * 100).toFixed(1)} % (vorh. ${(v.train.pm * 100).toFixed(1)}), Test n ${v.test.n} Treffer ${(v.test.hit * 100).toFixed(1)} % (vorh. ${(v.test.pm * 100).toFixed(1)})`);
+  for (const [k, v] of Object.entries(edges)) console.log(`  Edge ≥ ${k * 100} %: Training ROI ${v.train.n ? (v.train.roi * 100).toFixed(1) + " % n " + v.train.n + " CI " + (v.train.ci ? v.train.ci.map((x) => (x * 100).toFixed(1)).join("…") : "–") : "–"} | Test ${v.test.n ? (v.test.roi * 100).toFixed(1) + " % n " + v.test.n + " CI " + (v.test.ci ? v.test.ci.map((x) => (x * 100).toFixed(1)).join("…") : "–") : "–"} | untere Bandgrenze: Test ${v.loTest.n ? (v.loTest.roi * 100).toFixed(1) + " % n " + v.loTest.n : "–"}`);
+  return res;
+}
+/* ---------- Fußball ---------- */
+{
+  const byLg = {}; const oddsIdx = new Map();
+  for (const f of fs.readdirSync(RAW).filter((f) => /^fd(bt)?_[A-Z0-9]+_\d{4}\.csv$/.test(f))) { const lg = f.match(/_([A-Z0-9]+)_/)[1];
+    for (const r of LV.parseCsv(fs.readFileSync(path.join(RAW, f), "utf8"))) { if (r.FTHG === undefined || r.FTHG === "") continue; const dm = String(r.Date || "").split("/").map(Number); if (dm.length < 3) continue; const day = Date.UTC(dm[2] < 100 ? 2000 + dm[2] : dm[2], dm[1] - 1, dm[0]) / 864e5;
+      const col = (ks) => { const o = ks.map((k) => +r[k]); return o.every((x) => x > 1) ? o : null; }; const od = col(["PSH", "PSD", "PSA"]) || col(["AvgH", "AvgD", "AvgA"]); const ou = col(["Avg>2.5", "Avg<2.5"]) || col(["B365>2.5", "B365<2.5"]);
+      (byLg[lg] = byLg[lg] || []).push({ day, h: r.HomeTeam, a: r.AwayTeam, hg: +r.FTHG, ag: +r.FTAG, odds: od || [] }); oddsIdx.set(lg + "|" + day + "|" + r.HomeTeam + "|" + r.AwayTeam, { od, ou }); } }
+  const games = [];
+  for (const lg of Object.keys(byLg)) { const ms = byLg[lg].sort((a, b) => a.day - b.day); if (ms.length < 200) continue;
+    for (const b of M.backtest(ms, 300, 6, Math.max(60, Math.round(ms.length * 0.35)), 9)) { if (!b.mk) continue; const ox = oddsIdx.get(lg + "|" + b.day + "|" + b.h + "|" + b.a) || {};
+      const r = { g: { sp: "fb", h: b.h, a: b.a, odds: b.odds }, lh: b.lh, la: b.la, rho: b.rho, o: C.blendFb(b.p, b.mk), praw: b.p, warn: [] };
+      const odds = { "1x2:0": b.odds[0], "1x2:1": b.odds[1], "1x2:2": b.odds[2] }; if (ox.ou) { odds["ou:2.5:o"] = ox.ou[0]; odds["ou:2.5:u"] = ox.ou[1]; }
+      games.push({ r, key: lg + b.day + b.h, hg: b.hg, ag: b.ag, day: b.day, odds }); } }
+  games.sort((a, b) => a.day - b.day); out.fb = study(games, "Fußball");
+}
+/* ---------- NFL ---------- */
+{
+  const G = LV.parseCsv(fs.readFileSync(path.join(RAW, "games.csv"), "utf8")).filter((g) => g.home_score !== "" && +g.season >= 2015); G.sort((a, b) => (a.gameday < b.gameday ? -1 : a.gameday > b.gameday ? 1 : 0));
+  const day = (s) => Date.parse(s + "T00:00:00Z") / 864e5; const ms = G.map((g) => ({ day: day(g.gameday), h: g.home_team, a: g.away_team, hg: +g.home_score, ag: +g.away_score, odds: [] }));
+  const { rows } = M.runElo(ms, { k: 20, hfa: 1.9, epp: 25, regress: 1 / 3, sd: 13.5, mov: true }, null); const pp = {}; const games = []; const dec = (a) => (a === "" || !isFinite(+a) ? null : M.decOfAm(+a));
+  G.forEach((g, i) => { const y = +g.season; const hs = +g.home_score, as = +g.away_score;
+    if (y >= 2019 && g.spread_line !== "" && g.total_line !== "") { const f = (p) => (p && p.n > 0 ? (p.pf + p.pa) / p.n : 45.2); const ph = pp[y + g.home_team], pa = pp[y + g.away_team]; const wh = ph ? ph.n / (ph.n + 8) : 0, wa = pa ? pa.n / (pa.n + 8) : 0; const tm = 45.2 + wh * (f(ph) - 45.2) / 2 + wa * (f(pa) - 45.2) / 2;
+      const mkH = -(+g.spread_line), tot = +g.total_line, elo = rows[i].spread; const m = C.NFL_BLEND.spread * elo + (1 - C.NFL_BLEND.spread) * -mkH, t = C.NFL_BLEND.total * tm + (1 - C.NFL_BLEND.total) * tot;
+      const r = { g: { sp: "nfl", h: g.home_team, a: g.away_team, mk: mkH, tot }, mg: m, exp: t, mgRaw: elo, expRaw: tm, warn: [] };
+      const odds = {}; const hs_ = dec(g.home_spread_odds), as_ = dec(g.away_spread_odds), ov = dec(g.over_odds), un = dec(g.under_odds), hm = dec(g.home_moneyline), am = dec(g.away_moneyline);
+      if (hs_) odds["ah:h:" + mkH] = hs_; if (as_) odds["ah:a:" + -mkH] = as_; if (ov) odds["ou:" + tot + ":o"] = ov; if (un) odds["ou:" + tot + ":u"] = un; if (hm) odds["ml:h"] = hm; if (am) odds["ml:a"] = am;
+      games.push({ r, key: g.game_id, hg: hs, ag: as, day: day(g.gameday), odds }); }
+    for (const [t, fo, ag] of [[g.home_team, hs, as], [g.away_team, as, hs]]) { const k = y + t; const o = pp[k] || (pp[k] = { n: 0, pf: 0, pa: 0 }); o.n++; o.pf += fo; o.pa += ag; } });
+  out.nfl = study(games, "NFL");
+}
+fs.writeFileSync(path.join(ROOT, "data/expert_bt.json"), JSON.stringify(out)); console.log(`\nfertig in ${Math.round((Date.now() - t0) / 1000)} s → data/expert_bt.json`);

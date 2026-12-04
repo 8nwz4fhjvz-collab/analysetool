@@ -1,0 +1,287 @@
+// Tippexperte: bewertet je Spiel alle Märkte aus EINER gemeinsamen Verteilung (Fußball: Ergebnismatrix, auf das marktgemischte 1X2
+// umgewichtet; NFL: Margin × Total aus der marktgemischten Linie), baut Kombi-Vorschläge, bewertet eigene Scheine und rechnet Tipps ab.
+// Rein und ohne DOM, damit unit-testbar und in der Pipeline (Protokoll, Backtest) nutzbar. Schwellen: belegt in tools/expert_backtest.mjs.
+import * as M from "./model.js";
+
+/** Belegte Einstellungen (Zahlen aus tools/expert_backtest.mjs, siehe README „Tippexperte“). */
+export const EXPERT = {
+  bandC: 0.02,       // Kalibrierzuschlag des Bands: Backtest-Kalibrierfehler (p ≥ 50 %) Fußball 0,2 pp, NFL 0,5 pp; sichere NFL-Tipps 1,9 pp zu optimistisch (80,0 % vorhergesagt, 78,2 % getroffen)
+  safeMin: 0.7,      // „solide“ ab unterer Bandgrenze 70 %: Backtest-Test Treffer 91,1 % (Fußball, n 5.653) bzw. 78,2 % (NFL, n 866)
+  riskMin: 0.5,      // darunter „Finger weg“
+  pMax: 0.93,        // Beine über 93 % (Fair-Quote < 1,075) bringen als Kombi-Bein fast nichts
+  minEdge: null,     // Value: kein Edge-Fenster mit Gewinn belegt (Fußball Edge ≥ 3 %: ROI −9,2 % Training / −10,3 % Test; NFL Edge ≥ 3 %: −2,4 % / −5,3 %) → „aktuell kein belegbarer Value“
+  logMinOdds: 1.2,  // protokollierter „sicherer Tipp“: Fair-Quote ab 1,20 (Standard der Ansicht)
+  kelly: 0.25, cap: 0.01, // viertel Kelly, harte Obergrenze 1 % des Budgets
+  margin: 0.05, marginSgp: 0.12, // typische Buchmachermarge je Bein; Same-Game-Builder meist deutlich mehr
+  nfl: { sdM: 13.5, sdT: 13, std: 1.909 },
+};
+
+/* ============================ Märkte ============================ */
+/** Markt-ID → Abrechnung auf das Endergebnis (Heim hg, Gast ag). 1 = gewonnen, 0 = verloren, 0.5 = halb (Linie genau getroffen bei Teilpunkten), null = Einsatz zurück.
+ *  IDs: 1x2:0|1|2 · dc:1X|X2|12 · ml:h|a · ah:h|a:Linie · ou:Linie:o|u · tt:h|a:Linie:o|u · btts:y|n */
+export function settle(id, hg, ag) {
+  const p = String(id).split(":"); const d = hg - ag, t = hg + ag;
+  const cmp = (v) => (Math.abs(v) < 1e-9 ? null : v > 0 ? 1 : 0);
+  switch (p[0]) {
+    case "1x2": return (+p[1] === 0 ? d > 0 : +p[1] === 1 ? d === 0 : d < 0) ? 1 : 0;
+    case "dc": return (p[1] === "1X" ? d >= 0 : p[1] === "X2" ? d <= 0 : d !== 0) ? 1 : 0;
+    case "ml": return d === 0 ? null : (p[1] === "h" ? d > 0 : d < 0) ? 1 : 0;
+    case "ah": return cmp((p[1] === "h" ? d : -d) + +p[2]);
+    case "ou": { const r = cmp(t - +p[1]); return r === null ? null : p[2] === "o" ? r : 1 - r; }
+    case "tt": { const s = p[1] === "h" ? hg : ag; const r = cmp(s - +p[2]); return r === null ? null : p[3] === "o" ? r : 1 - r; }
+    case "btts": return ((hg > 0 && ag > 0) === (p[1] === "y")) ? 1 : 0;
+  }
+  return null;
+}
+const fmtL = (x) => M.D(Math.abs(x), 1).replace(/,0$/, "");
+const sgn = (x) => (x > 0 ? "+" : x < 0 ? "−" : "±") + fmtL(x);
+/** Lesbarer Name einer Markt-ID. nm = {h, a} Teamnamen, sp = "fb" | "nfl". */
+export function label(id, nm, sp = "fb") {
+  const p = String(id).split(":"); const unit = sp === "nfl" ? "Punkte" : "Tore"; const T = (s) => (s === "h" ? nm.h : nm.a);
+  switch (p[0]) {
+    case "1x2": return ["Sieg " + nm.h, "Remis", "Sieg " + nm.a][+p[1]];
+    case "dc": return { "1X": nm.h + " oder Remis", X2: "Remis oder " + nm.a, 12: "kein Remis" }[p[1]] + " (Doppelte Chance)";
+    case "ml": return T(p[1]) + " gewinnt (Sieger)";
+    case "ah": return T(p[1]) + " " + sgn(+p[2]) + " (Handicap)";
+    case "ou": return (p[2] === "o" ? "Über " : "Unter ") + fmtL(+p[1]) + " " + unit;
+    case "tt": return T(p[1]) + " " + (p[3] === "o" ? "über " : "unter ") + fmtL(+p[2]) + " " + unit + " (Teamtotal)";
+    case "btts": return p[1] === "y" ? "Beide treffen: ja" : "Beide treffen: nein";
+  }
+  return id;
+}
+export const family = (id) => { const f = String(id).split(":")[0]; return f === "1x2" || f === "ml" ? "Sieger" : f === "dc" ? "Doppelte Chance" : f === "ah" ? "Handicap" : f === "ou" ? "Über/Unter" : f === "tt" ? "Teamtotal" : f === "btts" ? "Beide treffen" : f; };
+/** Zu welchem Team gehört ein Bein (für Begründung, QB-Status)? "h" | "a" | "both" */
+export function sideOf(id) { const p = String(id).split(":"); if (p[0] === "1x2") return +p[1] === 0 ? "h" : +p[1] === 2 ? "a" : "both"; if (p[0] === "dc") return p[1] === "1X" ? "h" : p[1] === "X2" ? "a" : "both"; if (p[0] === "ml" || p[0] === "ah" || p[0] === "tt") return p[1]; return "both"; }
+
+/* ============================ Verteilungen ============================ */
+/** Fußball: Zellen [Heimtore, Gasttore, p]; t = Ziel-1X2 (marktgemischt) oder null (reines Modell). */
+export function distFb(lh, la, rho, t) {
+  let g = M.grid(lh, la, rho || 0); if (t) g = M.rescaleGrid(g, t); const c = [];
+  for (let x = 0; x < g.length; x++) for (let y = 0; y < g.length; y++) if (g[x][y] > 0) c.push([x, y, g[x][y]]); return c;
+}
+/** NFL: Heim-Margin m (Schlüsselzahlen) und Total t unabhängig; Teampunkte = (t ± m)/2. Nur Zellen mit merklicher Masse. */
+export function distNfl(m, t, sdM = EXPERT.nfl.sdM, sdT = EXPERT.nfl.sdT) {
+  const pm = M.marginPmf(m, sdM, true).filter((o) => o.p > 2e-5), pt = M.totPmf(t, sdT).filter((o) => o.p > 2e-5); const c = []; let s = 0;
+  for (const a of pm) for (const b of pt) { const p = a.p * b.p; if (p < 1e-8) continue; c.push([(b.k + a.k) / 2, (b.k - a.k) / 2, p]); s += p; }
+  return c.map((x) => [x[0], x[1], x[2] / s]);
+}
+/** Wahrscheinlichkeit, dass ALLE Beine gewinnen (Einsatz-zurück-Ausgänge herausgerechnet, halbe Ausgänge zur Hälfte). */
+export function probAll(cells, ids) {
+  let w = 0, l = 0;
+  for (const [h, a, p] of cells) { let v = 1, voidAll = true; for (const id of ids) { const s = settle(id, h, a); if (s === null) continue; voidAll = false; v *= s; } if (voidAll) continue; w += p * v; l += p * (1 - v); }
+  return w + l > 0 ? w / (w + l) : 0;
+}
+
+/* ============================ Kandidaten je Spiel ============================ */
+const half = (x) => Math.floor(x) + 0.5;
+/** Markt-IDs je Spiel. g = Spiel aus dem Modell, r = Zeile aus topRows. */
+export function marketIds(r) {
+  const g = r.g, ids = [];
+  if (g.sp === "fb") {
+    ids.push("1x2:0", "1x2:1", "1x2:2", "dc:1X", "dc:X2", "dc:12", "btts:y", "btts:n");
+    for (const L of [0.5, 1.5, 2.5, 3.5, 4.5]) ids.push("ou:" + L + ":o", "ou:" + L + ":u");
+    for (const L of [-2.5, -1.5, 1.5, 2.5]) ids.push("ah:h:" + L, "ah:a:" + L);
+    for (const L of [0.5, 1.5, 2.5]) ids.push("tt:h:" + L + ":o", "tt:h:" + L + ":u", "tt:a:" + L + ":o", "tt:a:" + L + ":u");
+  } else {
+    ids.push("ml:h", "ml:a");
+    const mk = g.mk !== null && g.mk !== undefined ? g.mk : -r.mg; const lines = new Set();
+    if (g.mk !== null && g.mk !== undefined) lines.add(g.mk);
+    for (const d of [-10, -7, -4, 4, 7, 10]) lines.add(half(mk + d));
+    for (const L of lines) { ids.push("ah:h:" + L, "ah:a:" + -L); }
+    const tot = g.tot !== null && g.tot !== undefined ? g.tot : r.exp; const tl = new Set(); if (g.tot !== null && g.tot !== undefined) tl.add(g.tot);
+    for (const d of [-10, -7, -4, 4, 7, 10]) tl.add(half(tot + d));
+    for (const L of tl) ids.push("ou:" + L + ":o", "ou:" + L + ":u");
+    const eh = (r.exp + r.mg) / 2, ea = (r.exp - r.mg) / 2;
+    for (const [s, e] of [["h", eh], ["a", ea]]) for (const d of [-7, -3, 3, 7]) { const L = half(e + d); ids.push("tt:" + s + ":" + L + ":o", "tt:" + s + ":" + L + ":u"); }
+  }
+  return [...new Set(ids)];
+}
+/** Die drei Verteilungen eines Spiels: gemischt (angezeigt), reines Modell, Markt (wo vorhanden). */
+export function dists(r) {
+  const g = r.g;
+  if (g.sp === "fb") {
+    const hasMk = g.odds && g.odds.length === 3 && g.odds.every((x) => x > 1); const mk = hasMk ? M.devigProp(g.odds) : null; const pure = r.praw || null;
+    return { mix: distFb(r.lh, r.la, r.rho, r.o), pure: pure ? distFb(r.lh, r.la, r.rho, pure) : null, mkt: mk ? distFb(r.lh, r.la, r.rho, mk) : null };
+  }
+  const hasMk = g.mk !== null && g.mk !== undefined, hasT = g.tot !== null && g.tot !== undefined;
+  const mix = distNfl(r.mg, r.exp); const pure = isFinite(r.mgRaw) && isFinite(r.expRaw) ? distNfl(r.mgRaw, r.expRaw) : null;
+  const mkt = hasMk || hasT ? distNfl(hasMk ? -g.mk : r.mg, hasT ? g.tot : r.exp) : null;
+  return { mix, pure, mkt };
+}
+/** Buchmacherquote je Markt, wo bekannt. Fußball: 1X2 (Quelle der App). NFL: Spread und Total auf der Marktlinie mit angenommener Standardquote 1,91 (−110), Preise selbst liegen nicht vor. */
+export function bookOdds(r, id) {
+  const g = r.g, p = String(id).split(":");
+  if (g.sp === "fb" && p[0] === "1x2" && g.odds && g.odds.length === 3 && g.odds.every((x) => x > 1)) return { o: g.odds[+p[1]], src: "Ø-Quote" };
+  if (g.sp === "nfl" && p[0] === "ah" && g.mk !== null && g.mk !== undefined && Math.abs((p[1] === "h" ? +p[2] : -p[2]) - g.mk) < 1e-9) return { o: EXPERT.nfl.std, src: "Standardquote 1,91 angenommen (Linie vom Markt, Preis nicht)", assumed: true };
+  if (g.sp === "nfl" && p[0] === "ou" && g.tot !== null && g.tot !== undefined && Math.abs(+p[1] - g.tot) < 1e-9) return { o: EXPERT.nfl.std, src: "Standardquote 1,91 angenommen (Linie vom Markt, Preis nicht)", assumed: true };
+  return null;
+}
+/** Sicherheit und Einstufung eines Beins. */
+export function rate(p, lo, warnHard, warnSoft) {
+  if (warnHard || lo < EXPERT.riskMin) return { k: "weg", l: "Finger weg", t: "r" };
+  if (lo >= EXPERT.safeMin && !warnSoft) return { k: "solide", l: "solide", t: "g" };
+  return { k: "riskant", l: "riskant", t: "y" };
+}
+/** Warnungen eines Spiels für einen Markt (aus den Modellzeilen). Rückgabe {hard: [], soft: []} */
+export function warnsFor(r, id, ctx = {}) {
+  const hard = [], soft = []; const fam = String(id).split(":")[0]; const side = sideOf(id); const w = r.warn || [];
+  if (r.g.sp === "fb") {
+    for (const x of w) { if (x.indexOf("kein Rating") === 0) hard.push(x); else if (x.indexOf("dünn") === 0) soft.push("dünne Daten (" + x.replace(/^dünn: /, "") + ")"); else if (x === "ligenübergreifend") soft.push("ligenübergreifend (Teams aus verschiedenen Ligen)"); }
+    if (!r.g.odds) soft.push("keine Buchmacherquote: nur reines Modell, nicht mit dem Markt abgeglichen");
+  } else {
+    const spreadish = fam === "ml" || fam === "ah" || fam === "tt", totalish = fam === "ou" || fam === "tt";
+    if (spreadish && r.dSp !== undefined && Math.abs(r.dSp) > 3) soft.push("Modellabweichung Spread " + M.D(Math.abs(r.dSp), 1) + " Pkt.");
+    if (totalish && r.dTot !== undefined && Math.abs(r.dTot) > 4) soft.push("Modellabweichung Total " + M.D(Math.abs(r.dTot), 1) + " Pkt.");
+    const qb = ctx.qb || {}; for (const s of ["h", "a"]) { const q = qb[s]; if (!q) continue; const rel = side === s || side === "both" && (fam === "ou" || fam === "tt"); if (q.p >= 0.5 && rel) hard.push("QB " + (q.name || "") + " fällt wahrscheinlich aus"); else if (q.p > 0 && rel) soft.push("QB-Status unklar" + (q.name ? " (" + q.name + ")" : "")); }
+    for (const x of w) { if (/^Wind/.test(x) && totalish) soft.push(x.split(":")[0]); if (/^(Kälte|Niederschlag)/.test(x) && totalish) soft.push(x.split(":")[0] + " (kein belegter Effekt)"); if (/^K\.-o\.-Spiel/.test(x)) soft.push("K.-o.-Spiel"); if (/^Neutraler Platz/.test(x) && spreadish) soft.push("neutraler Platz"); }
+    if (r.g.mk === null || r.g.mk === undefined) soft.push("keine Marktlinie: reines Modell");
+  }
+  return { hard, soft };
+}
+/** Alle Märkte eines Spiels bewerten. ctx: {nm:{h,a}, qb:{h,a}, n: Stichprobe (Spiele je Team, min)} */
+export function evalGame(r, ctx = {}, D = dists(r)) { const nm = ctx.nm || { h: r.g.h, a: r.g.a }; const out = [];
+  for (const id of marketIds(r)) {
+    const p = probAll(D.mix, [id]); const ps = [p]; const pPure = D.pure ? probAll(D.pure, [id]) : null; const pMkt = D.mkt ? probAll(D.mkt, [id]) : null;
+    if (pPure !== null) ps.push(pPure); if (pMkt !== null) ps.push(pMkt);
+    const lo = Math.max(0.001, Math.min(...ps) - EXPERT.bandC), hi = Math.min(0.999, Math.max(...ps) + EXPERT.bandC);
+    const bo = bookOdds(r, id); const wv = warnsFor(r, id, ctx); const rt = rate(p, lo, wv.hard.length > 0, wv.soft.length > 0);
+    const pp = id.split(":"); const alt = r.g.sp === "nfl" && ((pp[0] === "ah" && !(r.g.mk !== null && r.g.mk !== undefined && Math.abs((pp[1] === "h" ? +pp[2] : -pp[2]) - r.g.mk) < 1e-9)) || (pp[0] === "ou" && !(r.g.tot !== null && r.g.tot !== undefined && Math.abs(+pp[1] - r.g.tot) < 1e-9)));
+    out.push({ key: ctx.key, id, label: label(id, nm, r.g.sp), fam: family(id), alt, p, pPure, pMkt, lo, hi, fair: 1 / p, minOdds: 1 / lo, odds: bo ? bo.o : null, oddsSrc: bo ? bo.src : null, assumed: !!(bo && bo.assumed), edge: bo ? p * bo.o - 1 : null, edgeLo: bo ? lo * bo.o - 1 : null, warn: wv, rating: rt, n: ctx.n || null, sp: r.g.sp });
+  }
+  return out;
+}
+/** Sichere Tipps: je Spiel das Bein mit der höchsten unteren Bandgrenze im brauchbaren Quotenbereich (Fair-Quote ≥ 1/pMax). */
+export function safePicks(all, o = {}) {
+  const pMax = o.pMax || EXPERT.pMax; const best = new Map();
+  for (const t of all) { if (t.p > pMax || t.rating.k === "weg") continue; const b = best.get(t.key); if (!b || t.lo > b.lo) best.set(t.key, t); }
+  const rk = { solide: 0, riskant: 1, weg: 2 }; return [...best.values()].sort((a, b) => rk[a.rating.k] - rk[b.rating.k] || b.lo - a.lo);
+}
+/** Value-Kandidaten: nur mit Buchmacherquote und nur, wenn ein Edge-Fenster belegt ist (EXPERT.minEdge). Sonst leere Liste + Beobachtungsliste. */
+export function valuePicks(all, o = {}) {
+  const minEdge = o.minEdge !== undefined ? o.minEdge : EXPERT.minEdge; const withOdds = all.filter((t) => t.odds && t.edge !== null);
+  const watch = withOdds.filter((t) => t.edge > 0).sort((a, b) => b.edge - a.edge);
+  return { proven: minEdge !== null, picks: minEdge === null ? [] : withOdds.filter((t) => t.edgeLo >= minEdge && t.rating.k !== "weg").sort((a, b) => b.edgeLo - a.edgeLo), watch };
+}
+
+/* ============================ Kombis und Einsatz ============================ */
+/** Einsatz nach Kelly: f = (p·o − 1)/(o − 1) mit der unteren Bandgrenze; Bruchteil und harte Obergrenze. 0, wenn kein Vorteil. */
+export function stake(pLo, odds, budget, o = {}) {
+  const k = o.kelly || EXPERT.kelly, cap = o.cap || EXPERT.cap; if (!(odds > 1) || !(pLo > 0)) return { f: 0, eur: 0, full: 0, capped: false };
+  const full = (pLo * odds - 1) / (odds - 1); if (full <= 0) return { f: 0, eur: 0, full, capped: false };
+  const f = Math.min(cap, full * k); return { f, eur: budget > 0 ? Math.floor(budget * f * 100) / 100 : null, full, capped: full * k > cap };
+}
+/** Schein bewerten. legs: [{key, id, p, lo, hi, cells?: {mix, pure, mkt}, odds?}]; Beine desselben Spiels werden gemeinsam (korreliert) aus der Verteilung gerechnet.
+ *  o.totalOdds = Gesamtquote vom Buchmacher (Same-Game-Builder), sonst Produkt der Einzelquoten. */
+export function slipEval(legs, o = {}) {
+  if (!legs.length) return null; const groups = new Map(); for (const l of legs) { if (!groups.has(l.key)) groups.set(l.key, []); groups.get(l.key).push(l); }
+  let P = 1, Plo = 1, Phi = 1, Pind = 1; const parts = [];
+  for (const [key, ls] of groups) {
+    const ids = ls.map((l) => l.id); const ind = ls.reduce((a, l) => a * l.p, 1); let pj = ind, lo = ls.reduce((a, l) => a * l.lo, 1), hi = ls.reduce((a, l) => a * l.hi, 1);
+    if (ls.length > 1 && ls[0].cells) { const c = ls[0].cells; const js = [probAll(c.mix, ids)]; pj = js[0]; if (c.pure) js.push(probAll(c.pure, ids)); if (c.mkt) js.push(probAll(c.mkt, ids)); lo = Math.max(0, Math.min(...js) - EXPERT.bandC); hi = Math.min(1, Math.max(...js) + EXPERT.bandC); }
+    parts.push({ key, n: ls.length, p: pj, ind, corr: ls.length > 1 ? pj / Math.max(1e-9, ind) : 1 }); P *= pj; Plo *= lo; Phi *= hi; Pind *= ind;
+  }
+  const sgp = parts.some((x) => x.n > 1); const allOdds = legs.every((l) => l.odds > 1); const prodOdds = allOdds ? legs.reduce((a, l) => a * l.odds, 1) : null;
+  const odds = o.totalOdds > 1 ? o.totalOdds : prodOdds; const fair = 1 / P;
+  const ev = odds ? P * odds - 1 : null, evLo = odds ? Plo * odds - 1 : null; const marginEst = odds ? fair / odds - 1 : null; const mTyp = Math.pow(1 + (sgp ? EXPERT.marginSgp : EXPERT.margin), legs.length) - 1;
+  const st = odds ? stake(Plo, odds, o.budget || 0) : { f: 0, eur: 0, full: 0 };
+  const weakest = legs.slice().sort((a, b) => a.lo - b.lo)[0];
+  return { n: legs.length, games: groups.size, P, Plo, Phi, Pind, parts, sgp, fair, odds, prodOdds, ev, evLo, marginEst, mTyp, stake: st, weakest, warnN: legs.length > 5 };
+}
+/** Kombi-Vorschläge aus sicheren Tipps (je Spiel ein Bein): 2er bis 5er aus den sichersten, dazu ein Same-Game-Builder aus dem stärksten Spiel. */
+export function suggestSlips(safe, allByKey = new Map(), cellsByKey = new Map(), o = {}) {
+  const pool = safe.filter((t) => t.rating.k === "solide"); const out = [];
+  for (let n = 2; n <= Math.min(5, pool.length); n++) { const legs = pool.slice(0, n).map((t) => ({ ...t, cells: cellsByKey.get(t.key) })); out.push({ kind: n + "er-Kombi", legs, ev: slipEval(legs, o) }); }
+  // Same-Game-Builder: im Spiel mit dem sichersten Bein zwei bis drei Beine aus verschiedenen Märkten, gemeinsam gerechnet
+  const top = pool[0]; if (top && allByKey.has(top.key)) { const fams = new Set([top.fam]); const legs = [top]; for (const t of allByKey.get(top.key).filter((x) => x.p <= EXPERT.pMax && x.rating.k === "solide").sort((a, b) => b.lo - a.lo)) { if (legs.length >= 3) break; if (fams.has(t.fam)) continue; fams.add(t.fam); legs.push(t); }
+    if (legs.length >= 2) { const L = legs.map((t) => ({ ...t, cells: cellsByKey.get(t.key) })); out.push({ kind: "Same-Game-Builder", legs: L, ev: slipEval(L, o) }); } }
+  return out;
+}
+
+/* ============================ Protokoll und Zeugnis ============================ */
+/** Tipps eines Spiels fürs Protokoll (kompakt). */
+export function logTips(all, safe, val) {
+  const s = safe.find((t) => t.key === (all[0] && all[0].key)); const tips = [];
+  if (s) tips.push({ m: "safe", id: s.id, p: r4(s.p), lo: r4(s.lo), hi: r4(s.hi), r: s.rating.k, o: s.odds || null, oa: s.assumed || undefined });
+  for (const v of val.picks.filter((t) => t.key === (all[0] && all[0].key)).slice(0, 1)) tips.push({ m: "value", id: v.id, p: r4(v.p), lo: r4(v.lo), hi: r4(v.hi), r: v.rating.k, o: v.odds, oa: v.assumed || undefined });
+  return tips;
+}
+const r4 = (x) => Math.round(x * 1e4) / 1e4;
+/** Zeugnis aus abgerechneten Prognosen (predlog, Feld ex.tips; Ergebnis hg/ag). Verlängerung im Fußball: nur 1X2/Doppelte Chance (90 Min. = Remis) zählen. */
+export function report(preds) {
+  const rows = [];
+  for (const p of preds || []) { if (!p.ex || !p.ex.tips || p.hg === undefined || p.hg === null) continue;
+    for (const t of p.ex.tips) { let y; if (p.et && p.sp === "fb") { const f = t.id.split(":")[0]; if (f === "1x2" || f === "dc") y = settle(t.id, 0, 0); else continue; } else y = settle(t.id, p.hg, p.ag); if (y === null) continue; rows.push({ ...t, y, day: p.ts.slice(0, 10), sp: p.sp, key: p.key }); } }
+  const agg = (rs) => { const n = rs.length; if (!n) return { n: 0 }; const hit = rs.reduce((a, r) => a + r.y, 0) / n; const pm = rs.reduce((a, r) => a + r.p, 0) / n; const brier = rs.reduce((a, r) => a + (r.p - r.y) ** 2, 0) / n; const ll = rs.reduce((a, r) => a - (r.y * Math.log(Math.max(1e-9, r.p)) + (1 - r.y) * Math.log(Math.max(1e-9, 1 - r.p))), 0) / n;
+    const bets = rs.filter((r) => r.o > 1); const pnl = bets.reduce((a, r) => a + (r.y === 1 ? r.o - 1 : r.y === 0.5 ? (r.o - 1) / 2 - 0.5 : -1) * 1, 0);
+    return { n, hit, pm, brier, ll, wl: M.wilson(Math.round(hit * n), n), nBets: bets.length, roi: bets.length ? pnl / bets.length : null, assumed: bets.some((r) => r.oa) }; };
+  const safe = rows.filter((r) => r.m === "safe"), val = rows.filter((r) => r.m === "value");
+  // Tages-3er: die drei sichersten (höchste untere Bandgrenze) „soliden“ Tipps eines Tages als virtuelle Kombi
+  const byDay = {}; for (const r of safe.filter((x) => x.r === "solide")) (byDay[r.day] = byDay[r.day] || []).push(r);
+  const combos = Object.values(byDay).filter((a) => a.length >= 3).map((a) => { const c = a.sort((x, y) => y.lo - x.lo).slice(0, 3); return { p: c.reduce((s, x) => s * x.p, 1), y: c.every((x) => x.y === 1) ? 1 : 0 }; });
+  return { all: agg(rows), safe: agg(safe), solide: agg(safe.filter((r) => r.r === "solide")), riskant: agg(safe.filter((r) => r.r === "riskant")), value: agg(val), fb: agg(rows.filter((r) => r.sp === "fb")), nfl: agg(rows.filter((r) => r.sp === "nfl")), combo3: { n: combos.length, hit: combos.length ? combos.reduce((a, c) => a + c.y, 0) / combos.length : null, pm: combos.length ? combos.reduce((a, c) => a + c.p, 0) / combos.length : null }, open: (preds || []).filter((p) => p.ex && p.ex.tips && p.ex.tips.length && (p.hg === undefined || p.hg === null)).length };
+}
+/** Kalibrierung je 10-%-Klasse: [{lo, hi, n, pm, hit}] */
+export function calibBins(rows, edges = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0001]) {
+  const out = []; for (let i = 0; i < edges.length - 1; i++) { const rs = rows.filter((r) => r.p >= edges[i] && r.p < edges[i + 1]); if (!rs.length) continue; out.push({ lo: edges[i], hi: Math.min(1, edges[i + 1]), n: rs.length, pm: rs.reduce((a, r) => a + r.p, 0) / rs.length, hit: rs.reduce((a, r) => a + r.y, 0) / rs.length }); }
+  return out;
+}
+
+/* ============================ Gesamtsuche ============================ */
+/** Alle Spiele ab heute bewerten. o: {today, keyOf(g), nm(g), qbOf(g), nOf(g)}. Rückgabe {all, byKey, cells, rowOf} */
+export function analyzeAll(rows, o) {
+  const all = [], byKey = new Map(), cells = new Map(), rowOf = new Map();
+  for (const r of rows) { if (o.today && r.g.ts.slice(0, 10) < o.today) continue; if (o.notStarted && !o.notStarted(r.g)) continue; const key = o.keyOf(r.g); const D = dists(r);
+    const tips = evalGame(r, { key, nm: o.nm(r.g), qb: o.qbOf ? o.qbOf(r.g) : null, n: o.nOf ? o.nOf(r.g) : null }, D); byKey.set(key, tips); cells.set(key, D); rowOf.set(key, r); all.push(...tips); }
+  return { all, byKey, cells, rowOf };
+}
+/** Puffer eines Beins zur fairen Erwartung (Tore/Punkte): positiv = Erwartung liegt auf der richtigen Seite der Linie. null, wenn nicht sinnvoll. */
+export function buffer(r, id) {
+  const p = String(id).split(":"); const fb = r.g.sp === "fb"; const m = fb ? r.lh - r.la : r.mg, t = fb ? r.lh + r.la : r.exp; const eh = fb ? r.lh : (r.exp + r.mg) / 2, ea = fb ? r.la : (r.exp - r.mg) / 2;
+  if (p[0] === "ah") return (p[1] === "h" ? m : -m) + +p[2];
+  if (p[0] === "ou") return p[2] === "o" ? t - +p[1] : +p[1] - t;
+  if (p[0] === "tt") { const e = p[1] === "h" ? eh : ea; return p[3] === "o" ? e - +p[2] : +p[2] - e; }
+  if (p[0] === "ml" || p[0] === "1x2" && p[1] !== "1") return (p[1] === "h" || p[1] === "0" ? m : -m);
+  return null;
+}
+/** Begründung NFL aus dem Teamvergleich (nflcmp.buildCompare). */
+export function reasonNfl(t, r, cmp, o = {}) {
+  const parts = []; const nm = o.nm || { h: r.g.h, a: r.g.a }; const side = sideOf(t.id), opp = side === "h" ? "a" : "h"; const f = t.id.split(":")[0];
+  const row = (id) => { if (!cmp) return null; for (const g of cmp.groups) for (const x of g.rows) if (x.id === id) return x; return null; };
+  const rk = (id, s) => { const x = row(id); return x && x[s].rank ? "#" + x[s].rank[0] : null; }; const tx = (id, s) => { const x = row(id); return x ? x[s].txt : null; };
+  const b = buffer(r, t.id); if (b !== null && f !== "ml") parts.push("Puffer zur fairen Linie " + M.SG(b, 1) + " Pkt.");
+  if (f === "ml" || f === "ah" || f === "tt") { const sd = side === "both" ? "h" : side, od = sd === "h" ? "a" : "h";
+    const o1 = rk("pf", sd), d1 = rk("pa", od); if (o1 && d1) parts.push("Offense " + nm[sd] + " " + o1 + " gegen Defense " + nm[od] + " " + d1);
+    const e1 = rk("epao", sd), e2 = rk("epad", od); if (e1 && e2) parts.push("EPA/Play " + e1 + " gegen zugelassen " + e2);
+    if (f !== "tt") { const el = tx("elo", sd), el2 = tx("elo", od); if (el && el2) parts.push("Elo " + el + " zu " + el2); const fm = tx("form", sd); if (fm) parts.push("Form " + nm[sd] + " " + fm); } }
+  if (f === "ou" || f === "tt") { const a = tx("tot", "h"), c = tx("tot", "a"); if (a && c) parts.push("Gesamtpunkte/Spiel " + a + " und " + c); }
+  if ((f === "ou" || f === "tt") && o.wx && isFinite(o.wx[0]) && o.wx[0] > 8) parts.push("Wind " + M.D(o.wx[0], 0) + " mph");
+  if ((f === "ou" || f === "tt") && (r.g.roof === "dome" || r.g.roof === "closed")) parts.push("Halle");
+  if (r.g.mk !== null && r.g.mk !== undefined && (f === "ah" || f === "ml")) parts.push("Marktlinie " + nm.h + " " + M.SG(r.g.mk, 1));
+  if (r.g.tot !== null && r.g.tot !== undefined && f === "ou") parts.push("Markt-Total " + M.D(r.g.tot, 1));
+  return parts.slice(0, 4).join(" · ");
+}
+/** Begründung Fußball: Angriffs-/Abwehr-Ränge in der Liga (Modellstärken), erwartete Tore, Form und Ausfälle aus den Auto-Faktoren. */
+export function reasonFb(t, r, o = {}) {
+  const parts = []; const nm = o.nm || { h: r.g.h, a: r.g.a }; const side = sideOf(t.id); const f = t.id.split(":")[0]; const rk = o.rk || {};
+  const b = buffer(r, t.id); if (b !== null && (f === "ah" || f === "ou" || f === "tt")) parts.push("Puffer zur Erwartung " + M.SG(b, 1) + " Tore");
+  parts.push("erwartet " + M.D(r.lh, 1) + " : " + M.D(r.la, 1) + " Tore");
+  if (side === "h" || side === "a") { const od = side === "h" ? "a" : "h"; if (rk[side] && rk[od] && rk[side].att && rk[od].def) parts.push("Angriff " + nm[side] + " Rang " + rk[side].att + " gegen Abwehr " + nm[od] + " Rang " + rk[od].def + (rk[side].n ? " (von " + rk[side].n + ")" : "")); }
+  else if (rk.h && rk.a && rk.h.att && rk.a.att) parts.push("Angriffsränge " + rk.h.att + " und " + rk.a.att + (f === "ou" || f === "btts" ? ", Abwehrränge " + rk.h.def + " und " + rk.a.def : ""));
+  const fx = o.fx || {}; if (isFinite(fx.form_h) && isFinite(fx.form_a) && (Math.abs(fx.form_h) >= 0.5 || Math.abs(fx.form_a) >= 0.5)) parts.push("Form " + M.SG(fx.form_h, 1) + " zu " + M.SG(fx.form_a, 1));
+  const ab = (s) => (+fx["absA_" + s] || 0) + (+fx["absD_" + s] || 0) + (+fx["gk_" + s] || 0) + (+fx["susp_" + s] || 0); if (ab("h") || ab("a")) parts.push("Ausfälle " + nm.h + " " + ab("h") + ", " + nm.a + " " + ab("a"));
+  return parts.slice(0, 4).join(" · ");
+}
+/** Fazit eines Scheins in Klartext (wie eine händische Bewertung). */
+export function verdict(ev, legs) {
+  if (!ev) return { t: "n", head: "Noch keine Beine", lines: [] }; const L = []; const pc = (x) => M.D(x * 100, x < 0.1 ? 1 : 0) + " %";
+  L.push("Trefferchance " + pc(ev.P) + " (Spanne " + pc(ev.Plo) + "–" + pc(ev.Phi) + "), faire Gesamtquote " + M.D(ev.fair, 2) + (ev.sgp ? "; Beine im selben Spiel gemeinsam gerechnet" : "") + ".");
+  for (const p of ev.parts) if (p.n > 1) L.push("Same-Game: " + p.n + " Beine zusammen " + pc(p.p) + " statt " + pc(p.ind) + " bei Unabhängigkeit (" + (p.corr >= 1 ? "positiv" : "negativ") + " korreliert, Faktor " + M.D(p.corr, 2) + ").");
+  if (ev.odds) { L.push("Angebotene Quote " + M.D(ev.odds, 2) + ": " + (ev.marginEst > 0 ? "Buchmacher behält rechnerisch ca. " + pc(ev.marginEst / (1 + ev.marginEst)) + " (fair wäre " + M.D(ev.fair, 2) + ")" : "über der fairen Quote") + "; Erwartungswert " + M.SG(ev.ev * 100, 1) + " % (vorsichtig " + M.SG(ev.evLo * 100, 1) + " %)."); }
+  else L.push("Ohne Buchmacherquote: lohnt erst ab Gesamtquote " + M.D(1 / Math.max(1e-9, ev.Plo), 2) + " (untere Spanne). Übliche Marge bei " + ev.n + " Beinen: ca. " + pc(ev.mTyp) + ".");
+  const weak = ev.weakest; if (weak && legs.length > 1) L.push("Schwächstes Bein: " + weak.label + " (" + pc(weak.p) + ")" + (legs.length > 2 ? "; ohne dieses Bein steigt die Trefferchance auf ca. " + pc(ev.P / Math.max(1e-9, weak.p)) : "") + ".");
+  if (ev.warnN) L.push("Mehr als 5 Beine: Marge und Fehler multiplizieren sich – nicht empfohlen.");
+  const bad = legs.filter((l) => l.rating && l.rating.k === "weg"); if (bad.length) L.push("„Finger weg“-Beine: " + bad.map((l) => l.label).join(", ") + ".");
+  let t = "y", head = "Riskant";
+  if (bad.length || ev.P < 0.2) { t = "r"; head = "Finger weg"; } else if (ev.odds && ev.evLo > 0) { t = "g"; head = "Rechnerisch fair bis günstig (unbelegt)"; } else if (ev.P >= 0.5 && !legs.some((l) => l.rating && l.rating.k !== "solide")) { t = "g"; head = "Solide Beine, aber kein Vorteil gegenüber dem Buchmacher"; }
+  return { t, head, lines: L };
+}

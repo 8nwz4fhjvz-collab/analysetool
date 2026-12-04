@@ -3,7 +3,7 @@
 // Hold-out-Prüfung), führt Paper-Trading (Standardeinsatz) und rechnet einen Walk-forward-ROI-/Closing-Line-Backtest aus den football-data-CSVs.
 // Schreibt data/predlog.json und data/learn.json. Veröffentlicht nichts.
 import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url";
-import * as M from "../../js/model.js"; import * as C from "../../js/calc.js"; import * as A from "../../js/auto.js"; import * as LV from "../../js/live.js";
+import * as M from "../../js/model.js"; import * as C from "../../js/calc.js"; import * as A from "../../js/auto.js"; import * as LV from "../../js/live.js"; import * as E from "../../js/expert.js";
 const here = path.dirname(fileURLToPath(import.meta.url)); const PIPE = path.resolve(here, ".."); const ROOT = path.resolve(PIPE, ".."); const RAW = PIPE + "/data/raw"; const DATA = ROOT + "/data"; const WORK_DIR = PIPE + "/work";
 const rj = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { return d; } }; const wj = (f, o) => fs.writeFileSync(f, JSON.stringify(o));
 const NOW = new Date(); const TODAY = LV.berlinToday(NOW); const log = (...a) => console.log(...a);
@@ -63,6 +63,12 @@ const oddsSrc = (g) => inj.src[g.ts + "|" + g.h + "|" + g.a] || "football-data";
 const cands = C.buildCandidates(rows.filter((r) => r.g.ts.slice(0, 10) >= TODAY), { model, autoFx, inputs: {}, factorsOn: true, cap, oddsSrc, nflAutoOf: (g) => C.nflAuto(g, wxOf(g)) });
 const byKey = new Map(preds.map((p) => [p.key || p.id, p])); let nNew = 0, nUpd = 0;
 for (const c of cands) { const ex = byKey.get(c.key); const rec = C.autoLogUpdate(ex, c, NOW.getTime()); if (!rec) continue; if (ex) nUpd++; else nNew++; byKey.set(c.key, rec); }
+/* ---------- 1b) Tippexperte: sicheren Tipp je Spiel (und belegte Value-Tipps) vor Anstoß protokollieren; nach Anstoß eingefroren ---------- */
+{ const nm = (g) => (g.sp === "fb" ? { h: model.fbNm(g.h), a: model.fbNm(g.a) } : { h: model.NFL_NAMES[g.h] || g.h, a: model.NFL_NAMES[g.a] || g.a });
+  const X = E.analyzeAll(rows, { today: TODAY, notStarted: (g) => A.berlinToUtc(g.ts).getTime() > NOW.getTime(), keyOf: (g) => (g.sp === "fb" ? C.fbKey(g) : C.nflKey(g)), nm, qbOf: (g) => { const a = autoFx[C.nflKey(g)]; return g.sp === "nfl" && a && a.qb ? a.qb : null; }, nOf: (g) => (g.sp === "fb" ? Math.min(model.fbTeam(g.h).g || 0, model.fbTeam(g.a).g || 0) : null) });
+  const safe = E.safePicks(X.all, { pMax: 1 / E.EXPERT.logMinOdds }), val = E.valuePicks(X.all); let nx = 0;
+  for (const [key, tips] of X.byKey) { const rec = byKey.get(key); if (!rec) continue; const lt = E.logTips(tips, safe, val); if (!lt.length) { delete rec.ex; continue; } rec.ex = { at: NOW.toISOString(), v: 1, tips: lt }; nx++; }
+  log(`Tippexperte: ${X.byKey.size} Spiele bewertet, ${nx} Tipps protokolliert (${safe.filter((t) => t.rating.k === "solide").length} solide)`); }
 preds = [...byKey.values()];
 /* ---------- 2) Abgleich mit Ergebnissen ---------- */
 const ch = C.reconcile(preds, results, NOW.toISOString());
@@ -77,4 +83,6 @@ const wFb = C.learnWeightsFb(preds), wNfl = C.learnWeightsNfl(preds); const pape
 const byComp = {}; for (const p of preds) { const b = C.betOutcome(p); if (!b || !b.done) continue; const x = (byComp[p.comp] = byComp[p.comp] || { n: 0, pnl: 0, staked: 0 }); x.n++; x.pnl += b.pnl; x.staked += b.stake; }
 log(`Lernen: Fußball n=${L.fb.n}, NFL n=${L.nfl.n}; Gewichte Fußball: ${wFb.reason || "aktiv=" + wFb.active}; Paper: ${paper.n} Wetten, ${paper.settled} abgerechnet, ROI ${(paper.roi * 100).toFixed(1)} %`);
 
-wj(DATA + "/learn.json", { schema: 1, generatedAt: NOW.toISOString(), cal: { fb: strip(L.fb), nfl: strip(L.nfl) }, weights: { fb: wFb, nfl: wNfl }, paper: { ...paper, byComp, rule: C.PAPER }, backtest: bt, counts: { preds: preds.length, open: preds.filter((p) => !p.result).length, resolved: preds.filter((p) => p.result).length, et: etN } });
+const xrep = E.report(preds); delete xrep.open;
+log(`Tippexperte-Zeugnis: ${xrep.all.n} abgerechnet${xrep.all.n ? ", Treffer " + (xrep.all.hit * 100).toFixed(1) + " % (erwartet " + (xrep.all.pm * 100).toFixed(1) + " %)" : ""}`);
+wj(DATA + "/learn.json", { schema: 1, expert: xrep, generatedAt: NOW.toISOString(), cal: { fb: strip(L.fb), nfl: strip(L.nfl) }, weights: { fb: wFb, nfl: wNfl }, paper: { ...paper, byComp, rule: C.PAPER }, backtest: bt, counts: { preds: preds.length, open: preds.filter((p) => !p.result).length, resolved: preds.filter((p) => p.result).length, et: etN } });

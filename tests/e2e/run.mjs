@@ -28,7 +28,7 @@ async function newCtx(o = {}) {
   // Standard: ohne Auto-Daten (alte Tests prüfen das manuelle Verhalten); newCtx({ auto: true }) liefert Auto-Daten, Prognose-Log und Lernstand.
   // Deterministisch: feste Uhrzeit (Seite) und eingefrorene Daten-Dateien (Snapshot, Auto-Daten, Lernstand) aus tests/fixtures/data, damit die Tests nicht mit dem Datum altern.
   await ctx.clock.setFixedTime(o.now || FIXED);
-  await ctx.route(/\/data\/(snapshot|auto|learn|predlog|results|esports_battle)\.json(\?.*)?$/, (route) => { const n = route.request().url().match(/\/data\/(\w+)\.json/)[1]; const f = path.join(FX, "data", n + ".json"); if (!o.auto && n !== "snapshot") return route.fulfill({ status: 204, body: "" }); return route.fulfill({ status: 200, contentType: "application/json", body: fs.readFileSync(f) }); });
+  await ctx.route(/\/data\/(snapshot|auto|learn|predlog|results|esports_battle|expert_bt)\.json(\?.*)?$/, (route) => { const n = route.request().url().match(/\/data\/(\w+)\.json/)[1]; if (o.predlog && n === "predlog") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(o.predlog) }); const f = path.join(FX, "data", n + ".json"); if (!o.auto && n !== "snapshot") return route.fulfill({ status: 204, body: "" }); return route.fulfill({ status: 200, contentType: "application/json", body: fs.readFileSync(f) }); });
   return ctx;
 }
 // Headless-Chromium sendet "HeadlessChrome" in den Client-Hints (sec-ch-ua). ESPN beantwortet das mit 403/Verbindungsabbruch.
@@ -44,9 +44,9 @@ const scrollTo = (page, y) => page.evaluate((y) => window.scrollTo(0, y), y);
 function test(name, fn) { results.push({ name, fn }); }
 
 /* ============================ Tests ============================ */
-test("Start: iPhone-Viewport, fünf Tabs, Karten, keine Konsolenfehler", async () => {
+test("Start: iPhone-Viewport, sechs Tabs, Karten, keine Konsolenfehler", async () => {
   const ctx = await newCtx(); const p = await open(ctx); const vp = p.viewportSize(); eq(vp.width, 390, "Breite"); eq(vp.height, 844, "Höhe");
-  eq(await p.evaluate(() => devicePixelRatio), 3, "DPR"); eq(await p.locator("#tabbar button").count(), 5, "Tabs"); assert((await p.locator(".card").count()) > 20, "Karten");
+  eq(await p.evaluate(() => devicePixelRatio), 3, "DPR"); eq(await p.locator("#tabbar button").count(), 6, "Tabs"); assert((await p.locator(".card").count()) > 20, "Karten");
   eq(await p.locator("h1").innerText(), "Heute", "Titel"); assert(/Snapshot 02\.12\.2026/.test(await p.locator(".status").first().innerText()), "Snapshot-Status"); eq(p.errs.length, 0, "Konsolenfehler " + p.errs); await ctx.close();
 });
 test("Manifest, Icons und iOS-Metatags sind im Browser erreichbar", async () => {
@@ -64,7 +64,7 @@ test("Service Worker: registriert, kontrolliert die Seite, App startet offline",
 });
 test("Navigation: Tab-Leiste, Unterbereiche, Zurück-Taste", async () => {
   const ctx = await newCtx(); const p = await open(ctx);
-  for (const [name, h1] of [["Top-Tipps", "Top-Tipps"], ["Analyse", "Analyse"], ["Quoten", "Quoten"], ["Mehr", "Mehr"], ["Heute", "Heute"]]) { await tab(p, name); await p.waitForFunction((n) => document.querySelector("h1")?.textContent === n, h1); eq(await p.getAttribute(`#tabbar button[aria-label="${name}"]`, "aria-current"), "page", "aktiver Tab " + name); }
+  for (const [name, h1] of [["Top-Tipps", "Top-Tipps"], ["Experte", "Tippexperte"], ["Analyse", "Analyse"], ["Quoten", "Quoten"], ["Mehr", "Mehr"], ["Heute", "Heute"]]) { await tab(p, name); await p.waitForFunction((n) => document.querySelector("h1")?.textContent === n, h1); eq(await p.getAttribute(`#tabbar button[aria-label="${name}"]`, "aria-current"), "page", "aktiver Tab " + name); }
   await tab(p, "Analyse"); for (const s of ["Fußball", "NFL", "Teams", "Spiel"]) { await p.click(`.seg button:has-text("${s}")`); await p.waitForTimeout(150); eq(await p.locator(`.seg button[aria-pressed=true]`).first().innerText(), s, "Sub " + s); }
   await tab(p, "Quoten"); await p.click('.seg button:has-text("Tracker")'); await tab(p, "Mehr"); await p.waitForFunction(() => document.querySelector("h1")?.textContent === "Mehr"); await tab(p, "Quoten"); await p.waitForFunction(() => document.querySelector("h1")?.textContent === "Quoten"); eq(await p.locator(`.seg button[aria-pressed=true]`).first().innerText(), "Tracker", "Unterbereich gemerkt");
   await p.goBack(); await p.waitForTimeout(200); assert(/#\/mehr/.test(p.url()), "Zurück-Taste: " + p.url()); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
@@ -129,7 +129,7 @@ test("Dunkelmodus: automatisch per System, manuell umschaltbar und gespeichert",
   const c2 = await newCtx(); const p2 = await open(c2); eq(await p2.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(246, 246, 249)", "hell automatisch"); await c2.close();
 });
 test("Layout: kein horizontales Scrollen, Tab-Leiste groß genug, Safe-Area-Padding", async () => {
-  const ctx = await newCtx(); const p = await open(ctx); const hashes = ["#/heute", "#/tipps", "#/analyse/spiel", "#/analyse/fussball", "#/analyse/nfl", "#/analyse/teams", "#/analyse/werkzeuge", "#/quoten/rechner", "#/quoten/tracker", "#/quoten/log", "#/mehr/anleitung", "#/mehr/daten", "#/mehr/methodik"];
+  const ctx = await newCtx(); const p = await open(ctx); const hashes = ["#/heute", "#/tipps", "#/analyse/spiel", "#/analyse/fussball", "#/analyse/nfl", "#/analyse/teams", "#/analyse/werkzeuge", "#/quoten/rechner", "#/quoten/tracker", "#/quoten/log", "#/mehr/anleitung", "#/mehr/daten", "#/mehr/methodik", "#/experte/tipps", "#/experte/value", "#/experte/schein", "#/experte/zeugnis"];
   for (const h of hashes) { await p.evaluate((h) => { location.hash = h; }, h); await p.waitForTimeout(250); const w = await p.evaluate(() => document.documentElement.scrollWidth); assert(w <= 390, `${h}: scrollWidth ${w}`); }
   const hs = await p.locator("#tabbar button").evaluateAll((b) => b.map((x) => x.getBoundingClientRect().height)); assert(hs.every((h) => h >= 44), "Tab-Höhe " + hs); const pb = await p.evaluate(() => getComputedStyle(document.querySelector(".app")).paddingBottom); assert(parseFloat(pb) >= 90, "Platz für Tab-Leiste " + pb); await ctx.close();
 });
@@ -432,7 +432,7 @@ test("Quoten: Kombi-Rechner (Produkt, Margen-Warnung, Korrelationshinweis) und G
 
 test("Bedienbarkeit: sichtbare Tasten, Chips, Segmente und Felder sind mindestens 40 pt groß (iPhone-Touch)", async () => {
   const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/heute"); const bad = [];
-  for (const h of ["#/heute", "#/tipps", "#/quoten/rechner", "#/quoten/tracker", "#/analyse"]) {
+  for (const h of ["#/heute", "#/tipps", "#/quoten/rechner", "#/quoten/tracker", "#/analyse", "#/experte/tipps", "#/experte/schein", "#/experte/zeugnis"]) {
     await p.evaluate((x) => { location.hash = x; }, h); await p.waitForTimeout(500);
     bad.push(...(await p.evaluate((x) => [...document.querySelectorAll("button, a[href], select, summary, input:not([type=checkbox]):not([type=radio])")].filter((e) => e.checkVisibility && e.checkVisibility()).map((e) => ({ e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width > 0 && (r.height < 39.5 || r.width < 39.5)).map(({ e, r }) => x + " " + e.tagName + " " + (e.dataset.act || e.id || e.className) + " " + Math.round(r.width) + "x" + Math.round(r.height)), h)));
   }
@@ -444,6 +444,62 @@ test("Regression: NFL-Rohwerte (reines Modell), Warnlabel und Edge-Deckel erreic
   const r = await p.evaluate(() => { const A = window.__app; const rows = A.S.model.topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).filter((x) => x.g.sp === "nfl" && x.g.mk !== null); return { n: rows.length, raw: rows.filter((x) => isFinite(x.mgRaw) && isFinite(x.expRaw)).length, capped: rows.filter((x) => x.edge === null || x.edge <= 0.1 + 1e-9).length }; });
   assert(r.n >= 5, "NFL-Spiele " + r.n); eq(r.raw, r.n, "Rohwerte vorhanden"); eq(r.capped, r.n, "Edge nie über 10 %");
   await p.evaluate(() => { const A = window.__app; const g = A.S.model.GAMES.find((x) => x.sp === "nfl" && x.h === "ATL"); location.hash = "#/analyse/spiel/" + g.id; }); await p.waitForSelector(".pbar.big"); const t = await p.locator("#app").innerText(); assert(/reines Modell [+−-]?\d/.test(t), "Detail zeigt reines Modell als Zahl"); assert(!/reines Modell\s*–/.test(t), "kein Strich bei reinem Modell"); await ctx.close();
+});
+
+
+/* ---------- Tippexperte (1.6.0) ---------- */
+const xnum = (s) => Number(String(s).replace("−", "-").replace(",", ".").replace(/[^\d.\-]/g, ""));
+test("Tippexperte: eigener Tab, sichere Tipps mit Chance/Spanne/Fair-Quote/lohnt ab, Einstufung, Begründung, ehrlicher Hinweis, Filter", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/heute"); await tab(p, "Experte"); await p.waitForSelector(".xtip");
+  eq(await p.locator("h1").innerText(), "Tippexperte", "Titel"); assert(await p.locator(".xhonest").isVisible(), "ehrlicher Hinweis"); assert(/schlägt den Markt laut Backtest bisher nicht/.test(await p.locator(".xhonest").innerText()), "Text Hinweis"); assert(await p.locator(".hint.rg").count() > 0, "Glücksspiel-Hinweis");
+  const n = await p.locator(".xtip").count(); assert(n >= 10, "Tipps " + n); const c0 = p.locator(".xtip").first(); eq(await c0.locator(".xnums > div").count(), 4, "vier Kennzahlen");
+  const b = await c0.locator(".xnums b").allInnerTexts(); const pp = xnum(b[0]) / 100, lo = xnum(b[1].split("–")[0]) / 100, fair = xnum(b[2]), mo = xnum(b[3]); assert(Math.abs(fair - 1 / pp) < 0.03, "Fair = 1/p " + b); assert(mo >= fair, "lohnt ab ≥ fair"); assert(lo <= pp + 0.005, "Spanne unten ≤ p");
+  assert(/Warum:/.test(await c0.locator(".xwhy").innerText()), "Begründung"); const pills = await p.locator(".xtip .xleg .pill").allInnerTexts(); assert(pills.every((x) => /solide|riskant/.test(x)), "Einstufung " + pills.slice(0, 5));
+  const rk = pills.map((x) => (/solide/.test(x) ? 0 : 1)); assert(rk.every((v, i) => i === 0 || v >= rk[i - 1]), "solide zuerst");
+  await p.click('.seg button[data-act=xodds][data-v="1.5"]'); await p.waitForTimeout(300); const fairs = (await p.locator(".xtip .xnums > div:nth-child(3) b").allInnerTexts()).map(xnum); assert(fairs.length && fairs.every((f) => f >= 1.49), "Mindestquote 1,50: " + fairs.slice(0, 6));
+  await p.check("#x-solid"); await p.waitForTimeout(300); const p2 = await p.locator(".xtip .xleg .pill").allInnerTexts(); assert(p2.every((x) => /solide/.test(x)), "nur solide");
+  await p.click('.seg button[data-act=xsp][data-v="nfl"]'); await p.waitForTimeout(300); const t2 = await p.locator("#app").innerText(); assert(/Heute kein guter Tipp|Handicap|Punkte|Sieger/.test(t2), "NFL-Filter");
+  const nflCards = await p.locator(".xtip").count(); if (nflCards) assert(/Offense|Puffer|Gesamtpunkte/.test(await p.locator(".xtip .xwhy").first().innerText()), "NFL-Begründung aus dem Teamvergleich");
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Tippexperte: Value nur mit Beleg – sonst klar „Aktuell kein belegbarer Value“ mit Backtest-Zahlen; Top-Tipps verlinkt den Experten", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/tipps"); assert(await p.locator(".xteaser").isVisible(), "Hinweis in Top-Tipps"); await p.click(".xteaser"); await p.waitForFunction(() => document.querySelector("h1")?.textContent === "Tippexperte");
+  await p.click('.seg button[data-act=sub][data-v="value"]'); await p.waitForSelector(".xnovalue"); const t = await p.locator("#app").innerText(); assert(/Aktuell kein belegbarer Value/.test(t), "kein Value"); assert(/Edge ≥ 3 % brachte −?\d/.test(t), "Belegzahlen"); assert(/Beobachtungsliste/.test(t), "Beobachtungsliste");
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Schein-Assistent: Tipp übernehmen, eigene NFL-Beine (Handicap, Über) mit Quote, Same-Game-Korrelation, Gesamtquote, Einsatz, Neustart, Vorschläge", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/experte/tipps"); await p.waitForSelector(".xtip"); await p.locator(".xtip [data-act=xadd]").first().click(); await p.waitForTimeout(300);
+  await p.click('.seg button[data-act=sub][data-v="schein"]'); await p.waitForSelector(".xlrow"); eq(await p.locator(".xlegs").first().locator(".xlrow").count(), 1, "übernommenes Bein");
+  await p.fill("#x-budget", "200"); await p.locator("#x-budget").dispatchEvent("change"); await p.waitForTimeout(200);
+  if (!(await p.locator("#x-g").isVisible())) await p.click('details[data-fold="xform"] summary');
+  const key = await p.evaluate(() => [...document.querySelectorAll("#x-g option")].map((o) => o.value).find((v) => /^nfl\|.*\|ATL\|DET$/.test(v))); assert(key, "DET @ ATL wählbar");
+  await p.selectOption("#x-g", key); await p.waitForTimeout(200); await p.selectOption("#x-t", "hc"); await p.waitForTimeout(200); await p.selectOption("#x-s", "a"); await p.waitForTimeout(150);
+  await p.fill("#x-l", "-3,5"); await p.fill("#x-o", "1,85"); await p.click("[data-act=xaddown]"); await p.waitForTimeout(300);
+  await p.selectOption("#x-t", "ou"); await p.waitForTimeout(200); await p.fill("#x-l", "40,5"); await p.click("[data-act=xaddown]"); await p.waitForTimeout(300);
+  const legs = await p.locator(".xlegs").first().locator(".xlrow b").allInnerTexts(); eq(legs.length, 3, "drei Beine " + legs); assert(legs.some((x) => /Detroit Lions −3,5 \(Handicap\)/.test(x)), "Handicap-Bein " + legs); assert(legs.some((x) => /Über 40,5 Punkte/.test(x)), "Über-Bein");
+  const v1 = await p.locator(".xverdict").first().innerText(); assert(/Same-Game: 2 Beine zusammen/.test(v1), "Korrelation: " + v1); assert(/Trefferchance \d+ %/.test(v1), "Trefferchance");
+  await p.fill("#x-total", "3,4"); await p.locator("#x-total").dispatchEvent("change"); await p.waitForTimeout(300); const v2 = await p.locator(".xverdict").first().innerText();
+  assert(/Angebotene Quote 3,40/.test(v2), "Gesamtquote: " + v2); assert(/Erwartungswert [+−-]?\d/.test(v2), "EV"); assert(/Einsatz: (Einsatzempfehlung: 0 €|Einsatz höchstens)/.test(v2), "Einsatz: " + v2); assert(/2,00 €|höchstens [\d,]+ %/.test(v2), "Budget berücksichtigt");
+  await p.reload(); await p.waitForSelector("html[data-ready]"); await p.waitForSelector(".xlrow"); eq(await p.locator(".xlegs").first().locator(".xlrow").count(), 3, "bleibt nach Neustart");
+  await p.locator(".xlegs").first().locator("[data-act=xdel]").first().click(); await p.waitForTimeout(300); eq(await p.locator(".xlegs").first().locator(".xlrow").count(), 2, "Bein entfernt");
+  const kinds = await p.locator("article.card .meta span").allInnerTexts(); assert(kinds.some((k) => /2er-Kombi/.test(k)), "Vorschlag 2er " + kinds); assert(kinds.every((k) => !/[6-9]er-Kombi/.test(k)), "höchstens 5 Beine");
+  await p.locator("[data-act=xtake]").first().click(); await p.waitForTimeout(400); eq(await p.locator(".xlegs").first().locator(".xlrow").count(), 2, "Vorschlag übernommen");
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Zeugnis: protokollierte Tipps werden abgerechnet (Treffer, Brier, ROI mit Quote), Backtest-Kalibrierung", async () => {
+  const pl = JSON.parse(fs.readFileSync(path.join(FX, "data", "predlog.json"), "utf8")); let k = 0;
+  for (const q of pl.preds.slice(0, 12)) { q.hg = k % 4; q.ag = 1; q.result = q.hg + ":1"; q.ex = { v: 1, tips: [{ m: "safe", id: k % 2 ? "ou:5.5:u" : "dc:12", p: 0.8, lo: 0.75, hi: 0.85, r: k % 3 ? "solide" : "riskant", o: k % 2 ? null : 1.3 }] }; k++; }
+  assert(k >= 5, "abgerechnete Prognosen im Fixture " + k);
+  const ctx = await newCtx({ auto: true, predlog: pl }); const p = await open(ctx, AU, "#/experte/zeugnis"); await p.waitForSelector("table.t"); const t = await p.locator("#app").innerText();
+  assert(/Zeugnis: echte Tipps/.test(t) && /sicher: solide/.test(t), "Tabelle"); assert(/Papierwetten mit Quote/.test(t), "ROI-Zeile"); assert(/Brier/.test(t), "Brier"); assert(/90–100 %/.test(t), "Backtest-Kalibrierung"); assert(/kein belegter Value/.test(t), "Backtest Value");
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Screenshots Tippexperte: Sicher, Value, Schein, Zeugnis – iPhone-Viewport hell/dunkel (Daten vom 02.12.2026)", async () => {
+  for (const dark of [false, true]) { const ctx = await newCtx({ auto: true, dark }); const p = await open(ctx, AU, "#/experte/tipps"); await p.waitForSelector(".xtip"); const m = dark ? "dunkel" : "hell";
+    await shot(p, "70_experte_tipps_" + m); await scrollTo(p, 520); await shot(p, "71_experte_tippkarte_" + m); await p.locator(".xtip [data-act=xadd]").nth(0).click(); await p.locator(".xtip [data-act=xadd]").nth(1).click();
+    await p.evaluate(() => { location.hash = "#/experte/value"; }); await p.waitForSelector(".xnovalue"); await shot(p, "72_experte_value_" + m);
+    await p.evaluate(() => { location.hash = "#/experte/schein"; }); await p.waitForSelector(".xverdict"); await scrollTo(p, 300); await shot(p, "73_experte_schein_" + m);
+    await p.evaluate(() => { location.hash = "#/experte/zeugnis"; }); await p.waitForTimeout(400); await scrollTo(p, 300); await shot(p, "74_experte_zeugnis_" + m); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close(); }
 });
 
 ({ srv, url: BASE } = await serve(0));
