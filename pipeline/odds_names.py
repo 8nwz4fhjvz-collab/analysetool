@@ -98,3 +98,31 @@ def match_name(index, name):
     if best[0][0] >= 0.6 and (len(best) == 1 or best[0][0] - best[1][0] >= 0.12):
         return best[0][1], best[0][0]
     return None, best[0][0]
+
+
+def build_fix_index(fixtures):
+    """fixtures: Liste [ts, comp, hkey, akey, ...] -> {comp: [{'ts','day','h','a','hk','ak'}]} mit reinen Teamnamen."""
+    out = {}
+    for f in fixtures:
+        nm = lambda k: k.split('|', 1)[1] if '|' in k else k
+        out.setdefault(f[1], []).append({'ts': f[0], 'day': f[0][:10], 'h': nm(f[2]), 'a': nm(f[3]), 'hk': f[2], 'ak': f[3], 'comp': f[1]})
+    return out
+
+def day_diff(a, b):
+    import datetime
+    return abs((datetime.date.fromisoformat(a) - datetime.date.fromisoformat(b)).days)
+
+def match_fixture(fixidx, comp, home, away, day):
+    """Findet das Modellspiel einer Liga/eines Wettbewerbs zu Buchmachernamen und Berliner Datum (+-1 Tag). Rückgabe Fixture-Dict oder None."""
+    rows = [x for x in fixidx.get(comp, []) if day_diff(x['day'], day) <= 1]
+    if not rows: return None
+    names = {}
+    for x in rows:
+        names[x['h']] = 1; names[x['a']] = 1
+    idx = build_index(list(names))
+    mh, _ = match_name(idx, home)
+    ma, _ = match_name(idx, away)
+    if not mh or not ma: return None
+    for x in rows:
+        if x['h'] == mh and x['a'] == ma: return x
+    return None

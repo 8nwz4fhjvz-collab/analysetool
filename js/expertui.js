@@ -27,12 +27,18 @@ export function createExpert(d) {
     const a = S.autoFx && S.autoFx[C.fbKey(r.g)]; const ft = S.fbTeam && S.fbTeam.teams; return E.reasonFb(t, r, { nm, rk: { h: X.ranks[r.g.h], a: X.ranks[r.g.a] }, fx: a && a.f, ft: ft ? { h: ft[r.g.h], a: ft[r.g.a] } : null }).replace(/-(?=\d)/g, "−"); };
   const head = (t) => { const r = data().rowOf.get(t.key); return r ? { g: r.g, when: S.model.fmtTs(r.g.ts), comp: S.model.compName(r.g.comp) } : null; };
   const warnHtml = (t) => { const w = [...t.warn.hard, ...t.warn.soft]; return w.length ? `<div class="xwarn">${w.map((x) => `<span>⚠ ${esc(x)}</span>`).join("")}</div>` : ""; };
+  /** Buchmacherquote kompakt zum Bein: „Buchmacher 1,85 (Tipico)“, grün ab „lohnt ab“, sonst gedämpft; ohne Quote „– keine Quote“. */
+  const bkHtml = (t, o = {}) => { const v = E.bookView(t); const cls = "bk bk-" + v.k;
+    const tail = v.k === "ok" ? ` <i class="bk-f">✓ ≥ lohnt ab</i>` : v.k === "low" ? ` <i class="bk-f">unter lohnt ab</i>` : "";
+    const extra = v.k === "ok" || v.k === "low" ? (t.odds && v.o && Math.abs(t.odds - v.o) > 1e-4 && !o.short ? ` <small>Ø ${D(t.odds, 2)}</small>` : "") : "";
+    const apx = v.approx && t.approxNote && !o.short ? `<small class="bk-n">${esc(t.approxNote)}</small>` : "";
+    return `<span class="${cls}" data-bk="${v.k}">${v.k === "ok" || v.k === "low" ? `Buchmacher ${v.approx ? "≈ " : ""}<b>${D(v.o, 2)}</b>${v.src ? ` <span class="bk-s">(${esc(v.src)})</span>` : ""}${tail}${extra}` : esc(v.text)}</span>${apx}`; };
   function tipCard(t, i) {
     const h = head(t); if (!h) return ""; const inSlip = slip().some((l) => l.key === t.key && l.id === t.id);
     return `<article class="card xtip" data-key="${esc(t.key)}"><div class="meta"><span>${esc((i !== undefined ? i + 1 + ". " : "") + h.when + " · " + h.comp)}</span><span>${esc(t.fam + (t.alt ? " · Alternativlinie" : ""))}</span></div>
     <h3 class="title">${esc(gTitle(h.g))}</h3><div class="xleg"><b>${esc(t.label)}</b>${pill({ t: t.rating.t, l: t.rating.l })}</div>
     <div class="xnums"><div><b>${pc(t.p)}</b><span>Chance</span></div><div><b>${pr(t.lo, t.hi)}</b><span>Spanne</span></div><div><b>${D(t.fair, 2)}</b><span>Fair-Quote</span></div><div><b>${D(t.minOdds, 2)}</b><span>lohnt ab</span></div></div>
-    ${t.odds ? `<div class="hint">Buchmacher: ${D(t.odds, 2)}${t.oddsSrc ? " (" + esc(t.oddsSrc) + ")" : ""}${t.assumed ? " (angenommen, nur die Linie ist bekannt)" : ""}${t.best && Math.abs(t.best - t.odds) > 1e-4 ? " · Beste Quote " + D(t.best, 2) + (t.bestSrc ? " (" + esc(t.bestSrc) + ")" : "") : ""} · Edge ${SG(t.edge * 100, 1)} %</div>` : `<div class="hint">Keine Buchmacherquote für diesen Markt: nur die Fair-Quote.${t.alt ? " Alternativlinie – nicht jeder Buchmacher bietet genau diese Linie." : ""}</div>`}
+    <div class="bkrow">${bkHtml(t)}${t.odds && !t.assumed ? `<span class="hint">Edge ${SG(t.edge * 100, 1)} %</span>` : ""}</div>${t.odds ? (t.assumed ? `<div class="hint">Preis angenommen: nur die Linie ist bekannt, kein Anbieter liefert diesen Preis.</div>` : "") : `<div class="hint">Keine Quelle liefert diesen Markt – nur die Fair-Quote.${t.alt ? " Alternativlinie." : ""}</div>`}
     <div class="xwhy"><b>Warum:</b> ${esc(whyOf(t))}${t.n ? ` · Stichprobe ${t.n} Spiele je Team` : ""}</div>${warnHtml(t)}
     <div class="row"><button class="btn grow" data-act="xadd" data-k="${esc(t.key)}" data-m="${esc(t.id)}" ${inSlip ? "disabled" : ""}>${inSlip ? "Im Schein" : "+ Schein"}</button><button class="btn primary grow" data-act="open" data-id="${h.g.id}">Analyse</button></div></article>`;
   }
@@ -57,17 +63,21 @@ export function createExpert(d) {
   /* ---------- Je Spiel: alle bewerteten Märkte, Ampel, sortierbar ---------- */
   const RK = { solide: 0, riskant: 1, weg: 2 };
   const sortLegs = (legs, by) => legs.slice().sort((a, b) => RK[a.rating.k] - RK[b.rating.k] || (by === "quote" ? b.fair - a.fair : by === "ev" ? (b.edge !== null ? b.edge : -9) - (a.edge !== null ? a.edge : -9) || b.lo - a.lo : b.lo - a.lo));
+  /** Zusatzbeine (Ecken, Gelbe): Buchmacherpreis aus den Quellen anhängen, wo vorhanden. Karten: Unibet zählt Gelb = 1, Rot = 2 → Näherung. */
+  const withBook = (r) => (t) => { const bo = E.bookOdds(r, t.id); if (!bo) return t; const yc = t.id.startsWith("yc:");
+    return { ...t, odds: bo.o, oddsSrc: bo.src, best: bo.best || null, bestSrc: bo.bestSrc || null, edge: t.p * bo.o - 1, edgeLo: t.lo * bo.o - 1, approx: yc, approxNote: yc ? "Karten: der Anbieter zählt Rot doppelt – nur ungefähr vergleichbar." : "" }; };
   function extraOf(r, key) {
     if (r.g.sp !== "fb") return []; const ft = S.fbTeam; const th = ft && ft.teams ? ft.teams[r.g.h] : null, ta = ft && ft.teams ? ft.teams[r.g.a] : null;
     const sameLg = th && ta && th.lg === ta.lg; const L = sameLg && ft.leagues ? ft.leagues[th.lg] : null; const X = data();
-    return XM.extraLegs({ key, D: X.cells.get(key), th: sameLg ? th : null, ta: sameLg ? ta : null, L, nm: nmOf(r.g), rate: E.rate, band: E.EXPERT.bandC });
+    return XM.extraLegs({ key, D: X.cells.get(key), th: sameLg ? th : null, ta: sameLg ? ta : null, L, nm: nmOf(r.g), rate: E.rate, band: E.EXPERT.bandC }).map(withBook(r));
   }
   function legsOfGame(key) { const X = data(); const r = X.rowOf.get(key); if (!r) return []; return [...(X.byKey.get(key) || []), ...extraOf(r, key)]; }
   function legRow(t) {
     const inSlip = !t.extra && slip().some((l) => l.key === t.key && l.id === t.id); const why = t.extra ? t.why : whyOf(t);
     return `<li class="xrow amp-${t.rating.t}"><div class="xrh"><i class="dot ${t.rating.t}" aria-hidden="true"></i><b>${esc(t.label)}</b><span class="xrl">${esc(t.rating.l)}</span></div>
-      <div class="xrn"><span><b>${pc(t.p)}</b> Chance</span><span><b>${D(t.fair, 2)}</b> fair</span><span><b>${D(t.minOdds, 2)}</b> lohnt ab</span>${t.odds ? `<span><b>${SG(t.edge * 100, 1)} %</b> EV bei ${D(t.odds, 2)}</span>` : ""}${t.extra ? "" : `<button class="btn sm" data-act="xadd" data-k="${esc(t.key)}" data-m="${esc(t.id)}" ${inSlip ? "disabled" : ""}>${inSlip ? "Im Schein" : "+ Schein"}</button>`}</div>
-      <div class="xrw">${esc(t.fam)}${t.alt ? " · Alternativlinie" : ""}${t.extra ? " · nur Fair-Quote, nicht kombinierbar" : ""}${why ? " · " + esc(why) : ""}</div>${warnHtml(t)}</li>`;
+      <div class="xrn"><span><b>${pc(t.p)}</b> Chance</span><span><b>${D(t.fair, 2)}</b> fair</span><span><b>${D(t.minOdds, 2)}</b> lohnt ab</span>${t.extra ? "" : `<button class="btn sm" data-act="xadd" data-k="${esc(t.key)}" data-m="${esc(t.id)}" ${inSlip ? "disabled" : ""}>${inSlip ? "Im Schein" : "+ Schein"}</button>`}</div>
+      <div class="bkrow">${bkHtml(t)}${t.odds && !t.assumed ? `<span class="hint">EV ${SG(t.edge * 100, 1)} %</span>` : ""}</div>
+      <div class="xrw">${esc(t.fam)}${t.alt ? " · Alternativlinie" : ""}${t.extra ? " · nicht kombinierbar" : ""}${why ? " · " + esc(why) : ""}</div>${warnHtml(t)}</li>`;
   }
   /** Gemeinsame Wettenliste eines Spiels (Experte › Je Spiel und Analyse › Spiel). Von gut nach schlecht, Ampel, Begründung, „+ Schein“. */
   function gameBetsList(key, o = {}) {
@@ -119,15 +129,16 @@ export function createExpert(d) {
   /* ---------- Schein ---------- */
   function legsOfSlip() { const X = data(); const out = []; for (const l of slip()) { const r = X.rowOf.get(l.key); if (!r) { out.push({ ...l, gone: true }); continue; } const tips = X.byKey.get(l.key); let t = tips.find((x) => x.id === l.id);
       if (!t) t = E.evalGame(r, { key: l.key, nm: nmOf(r.g), qb: qbOf(r.g), n: nOf(r.g) }, X.cells.get(l.key)).find((x) => x.id === l.id) || customTip(r, l); if (!t) { out.push({ ...l, gone: true }); continue; }
-      out.push({ ...t, odds: l.odds > 1 ? l.odds : null, cells: X.cells.get(l.key), g: r.g }); } return out; }
+      out.push({ ...t, bk: { odds: t.odds, best: t.best, bestSrc: t.bestSrc, oddsSrc: t.oddsSrc, assumed: t.assumed, minOdds: t.minOdds, approx: t.approx }, odds: l.odds > 1 ? l.odds : null, cells: X.cells.get(l.key), g: r.g }); } return out; }
   function customTip(r, l) { const X = data(); const D0 = X.cells.get(l.key); const ids = [l.id]; const p = E.probAll(D0.mix, ids); const ps = [p]; if (D0.pure) ps.push(E.probAll(D0.pure, ids)); if (D0.mkt) ps.push(E.probAll(D0.mkt, ids));
     const lo = Math.max(0.001, Math.min(...ps) - E.EXPERT.bandC), hi = Math.min(0.999, Math.max(...ps) + E.EXPERT.bandC); const w = E.warnsFor(r, l.id, { qb: qbOf(r.g) });
-    return { key: l.key, id: l.id, label: E.label(l.id, nmOf(r.g), r.g.sp), fam: E.family(l.id), p, lo, hi, fair: 1 / p, minOdds: 1 / lo, warn: w, rating: E.rate(p, lo, w.hard.length > 0, w.soft.length > 0), sp: r.g.sp }; }
+    return { key: l.key, id: l.id, label: E.label(l.id, nmOf(r.g), r.g.sp), fam: E.family(l.id), p, lo, hi, fair: 1 / p, minOdds: 1 / lo, warn: w, rating: E.rate(p, lo, w.hard.length > 0, w.soft.length > 0), sp: r.g.sp, ...bkFields(r, l.id, p, lo) }; }
+  function bkFields(r, id, p, lo) { const bo = E.bookOdds(r, id); return bo ? { odds: bo.o, oddsSrc: bo.src, best: bo.best || null, bestSrc: bo.bestSrc || null, assumed: !!bo.assumed, approx: id.startsWith("yc:"), approxNote: id.startsWith("yc:") ? "Karten: der Anbieter zählt Rot doppelt – nur ungefähr vergleichbar." : "", edge: p * bo.o - 1, edgeLo: lo * bo.o - 1 } : {}; }
   const budget = () => Number(S.settings.exBudget) || 0;
   function slipBlock(legs, ev, o = {}) {
     const st = ev.stake; const need = 1 / Math.max(1e-9, ev.Plo); const typ = ev.fair / (1 + ev.mTyp); const vd = E.verdict(ev, legs);
     const stakeTxt = ev.odds ? (st.f > 0 ? `Einsatz höchstens ${P(st.f, 1)} des Budgets${st.eur !== null ? " = " + D(st.eur, 2) + " €" : ""} (¼ Kelly${st.capped ? ", auf 1 % gedeckelt" : ""}).` : `Einsatzempfehlung: 0 € – kein rechnerischer Vorteil. Wer trotzdem spielt: nur als Unterhaltung, höchstens 1 % des Budgets${budget() ? " (" + D(budget() * 0.01, 2) + " €)" : ""}.`) : `Einsatz nur, wenn der Buchmacher mindestens ${D(need, 2)} bietet; dann höchstens ¼ Kelly, maximal 1 % des Budgets${budget() ? " (" + D(budget() * 0.01, 2) + " €)" : ""}. Üblich wären eher ca. ${D(typ, 2)} – dann 0 €.`;
-    return `<div class="xlegs">${legs.map((l, i) => `<div class="xlrow"><div><b>${esc(l.label)}</b><small>${esc(l.g ? gTitle(l.g) : "")} · ${pc(l.p)} (${pr(l.lo, l.hi)})${l.odds ? " · Quote " + D(l.odds, 2) : ""}</small></div>${pill({ t: l.rating.t, l: l.rating.l })}${o.own ? `<button class="btn quiet sm" data-act="xdel" data-v="${i}" aria-label="Bein entfernen">✕</button>` : ""}</div>`).join("")}</div>
+    return `<div class="xlegs">${legs.map((l, i) => `<div class="xlrow"><div><b>${esc(l.label)}</b><small>${esc(l.g ? gTitle(l.g) : "")} · ${pc(l.p)} (${pr(l.lo, l.hi)})${l.odds ? " · eigene Quote " + D(l.odds, 2) : ""}</small>${l.bk ? `<div class="bkrow">${bkHtml(l.bk, { short: true })}</div>` : ""}</div>${pill({ t: l.rating.t, l: l.rating.l })}${o.own ? `<button class="btn quiet sm" data-act="xdel" data-v="${i}" aria-label="Bein entfernen">✕</button>` : ""}</div>`).join("")}</div>
     <div class="metrics"><div class="metric"><b>${pc(ev.P)}</b><span>Trefferchance</span><small>Spanne ${pr(ev.Plo, ev.Phi)}</small></div><div class="metric"><b>${D(ev.fair, 2)}</b><span>Fair-Quote</span><small>lohnt ab ${D(need, 2)}${ev.odds ? " · geboten " + D(ev.odds, 2) : ""}</small></div></div>
     <div class="callout ${vd.t === "r" ? "warn" : ""} xverdict"><b>${esc(vd.head)}</b>${vd.lines.map((x) => `<div>${esc(x)}</div>`).join("")}<div><b>Einsatz:</b> ${esc(stakeTxt)}</div></div>`;
   }

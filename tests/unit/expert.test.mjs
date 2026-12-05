@@ -90,3 +90,25 @@ test("Buchmacherquote: Konsens-1X2, Bovada-OU/AH, NFL-Preise statt 1,91 wenn vor
   assert.equal(E.bookOdds(nfl, "ou:44.5:u").o, 1.95);
   const assumed = E.bookOdds({ g: { sp: "nfl", mk: 3, tot: 40 } }, "ah:h:3"); assert.equal(assumed.assumed, true);
 });
+
+/* ---------- Buchmacherquote je Tipp (1.7.3) ---------- */
+test("bookOdds: Zusatzmärkte aus oddsMeta.m (BTTS, Ecken, Linien), Bestpreis mit Anbieter", () => {
+  const fb = fbRow({ g: { oddsMeta: { m: { "btts:y": [1.8, 1.9, "Unibet", 1], "co:9.5:o": [1.85, 1.95, "Unibet, Bovada", 2], "ou:3.5:o": [2.2, 2.2, "Bovada", 1] } } } });
+  const b = E.bookOdds(fb, "btts:y"); assert.equal(b.o, 1.8); assert.equal(b.best, 1.9); assert.equal(b.bestSrc, "Unibet");
+  const c = E.bookOdds(fb, "co:9.5:o"); assert.equal(c.n, 2); assert.match(c.src, /Ø aus 2/); assert.equal(c.bestSrc, "Unibet, Bovada");
+  assert.ok(E.marketIds(fb).includes("ou:3.5:o")); assert.equal(E.bookOdds(fb, "btts:n"), null);
+  const ids = E.marketIds(fbRow({ g: { oddsMeta: { m: { "ou:5.5:o": [3, 3, "X", 1], "ah:h:-3.5": [3, 3, "X", 1], "tt:a:3.5:o": [3, 3, "X", 1] } } } }));
+  assert.ok(ids.includes("ou:5.5:o") && ids.includes("ah:h:-3.5") && ids.includes("tt:a:3.5:o"));
+});
+test("bookView: Bestpreis mit Anbieter, ✓ ab lohnt ab, darunter gedämpft, angenommen, keine Quote", () => {
+  const ok = E.bookView({ odds: 1.8, best: 1.9, bestSrc: "Tipico", oddsSrc: "Ø", minOdds: 1.85 }); assert.equal(ok.k, "ok"); assert.equal(ok.text, "Buchmacher 1,90 (Tipico)"); assert.equal(ok.o, 1.9);
+  const low = E.bookView({ odds: 1.7, oddsSrc: "Bovada", minOdds: 1.85 }); assert.equal(low.k, "low"); assert.equal(low.text, "Buchmacher 1,70 (Bovada)");
+  assert.equal(E.bookView({ odds: 1.91, assumed: true, minOdds: 1.5 }).k, "asm"); assert.match(E.bookView({ odds: 1.91, assumed: true }).text, /angenommen/);
+  assert.equal(E.bookView({ odds: null }).text, "– keine Quote"); assert.equal(E.bookView(null).k, "none");
+  assert.match(E.bookView({ odds: 1.9, oddsSrc: "Unibet", minOdds: 1.5, approx: true }).text, /≈ 1,90/);
+});
+test("topBook: Spitzentipp einer Karte mit Quote, ohne Quote „– keine Quote“", () => {
+  const r = fbRow({ g: { odds: [1.8, 3.8, 4.6], oddsSrc: "Konsens", oddsMeta: { best: [1.9, 3.9, 4.8], bestSrc: [["Tipico"], ["X"], ["Y"]], src: "Konsens" } } }); r.pTop = 0.56;
+  const t = E.topBook(r); assert.equal(t.o, 1.9); assert.equal(t.src, "Tipico"); assert.equal(t.k, "ok");
+  const n = fbRow({ g: { odds: null } }); n.pTop = 0.5; assert.equal(E.topBook(n).text, "– keine Quote");
+});

@@ -639,6 +639,40 @@ test("Datumsauswahl: Chips Heute/Morgen/Wochentag mit Zähler, Datumsfeld, Alle;
   eq(q.errs.length, 0, "Fehler Sprung " + q.errs); await c2.close();
 });
 
+/* ---------- Buchmacherquote je Tipp (1.7.3) ---------- */
+test("Buchmacherquote steht bei jedem Tipp: Experte (Tipps, Je Spiel, Schein/Text), Heute-Karten, Analyse › Wetten, ohne Überlauf, mit „– keine Quote“", async () => {
+  const ctx = await newCtx({ auto: true }); await ctx.grantPermissions(["clipboard-read", "clipboard-write"]); const p = await open(ctx, AU, "#/experte/tipps"); await p.click('.chip[data-v="all"]').catch(() => {}); await p.waitForSelector(".xtip");
+  const nTip = await p.locator(".xtip").count(); const nBk = await p.locator(".xtip .bk").count(); eq(nBk, nTip, "jede Tippkarte hat eine Buchmacher-Zeile");
+  const kinds = await p.evaluate(() => [...document.querySelectorAll(".xtip .bk")].map((e) => e.dataset.bk)); assert(kinds.some((k) => k === "ok" || k === "low"), "echte Preise: " + kinds.join());
+  const t0 = await p.locator(".xtip .bk").first().innerText(); assert(/Buchmacher|keine Quote|angenommen/.test(t0), "Text: " + t0);
+  await noScroll(p, "Tipps");
+  // Heute-Karten
+  await p.evaluate(() => { location.hash = "#/tipps"; }); await p.waitForSelector(".card .bkrow"); const cards = await p.locator("article.card[data-gid]").count(); eq(await p.locator("article.card[data-gid] .bkrow .bk").count(), cards, "jede Spielkarte hat eine Buchmacher-Zeile"); await noScroll(p, "Top-Tipps");
+  // Je Spiel: Ecken / BTTS mit Preis, Zeilen ohne Quote mit „– keine Quote“
+  await p.evaluate(() => { location.hash = "#/experte/spiele"; }); await p.waitForSelector(".xgame"); await p.click('.chip[data-v="all"]').catch(() => {}); await p.waitForSelector(".xgame");
+  const idx = await p.evaluate(() => [...document.querySelectorAll(".xgame")].findIndex((d) => /Premier League/.test(d.querySelector("summary").textContent))); const g = p.locator(".xgame").nth(idx); await g.locator("summary").click(); await p.waitForTimeout(150); await g.locator('[data-act="xall"]').click(); await p.waitForTimeout(200);
+  const g2 = p.locator(".xgame").nth(idx); const rows = await g2.locator(".xrow").count(); eq(await g2.locator(".xrow .bk").count(), rows, "jede Zeile hat eine Buchmacher-Angabe");
+  const txt = await g2.textContent(); assert(/Buchmacher/.test(txt) && /– keine Quote/.test(txt), "mit und ohne Quote");
+  const ecken = await g2.evaluate((d) => [...d.querySelectorAll(".xrow")].filter((r) => /Ecken/.test(r.textContent)).map((r) => r.querySelector(".bk").dataset.bk)); assert(ecken.length && ecken.includes("ok") || ecken.includes("low") || ecken.includes("none"), "Ecken-Zeilen " + ecken);
+  const over = await p.evaluate(() => [...document.querySelectorAll(".xrow, .bk, .xgame summary")].filter((r) => r.scrollWidth > r.clientWidth + 1).length); eq(over, 0, "Überlauf"); await noScroll(p, "Je Spiel");
+  await g2.screenshot({ path: path.join(SCREENS, "80-buchmacherquote-je-spiel.png") }).catch(() => {});
+  // Schein: Textexport nennt die Quote je Bein
+  await p.evaluate(() => { location.hash = "#/experte/tipps"; }); await p.waitForSelector(".xtip"); await p.locator('.xtip [data-act="xadd"]').first().click(); await p.locator('.xtip [data-act="xadd"]').nth(1).click(); await p.evaluate(() => { location.hash = "#/experte/schein"; }); await p.waitForSelector('[data-act="xshare"]');
+  assert(await p.locator(".xlrow .bk").count() >= 2, "Schein-Beine mit Buchmacher-Zeile");
+  await p.evaluate(() => { try { Object.defineProperty(navigator, "share", { value: undefined, configurable: true }); } catch (e) {} }); await p.click('[data-act="xshare"][data-v="text"]'); await p.waitForTimeout(300);
+  const clip = await p.evaluate(() => navigator.clipboard.readText()); assert(/Buchmacher-Quote \d/.test(clip) || /– keine Quote/.test(clip), "Text: " + clip); await noScroll(p, "Schein");
+  // Analyse: Wetten-Block und Preistabelle
+  await p.evaluate(() => { location.hash = "#/tipps"; }); await p.waitForSelector("article.card[data-gid]"); await p.locator('article.card[data-gid] [data-act="open"]').first().click(); await p.waitForSelector("#s-bets"); await p.waitForTimeout(200);
+  assert(await p.locator("#s-bets .xrow .bk").count() >= 3, "Analyse › Wetten: Buchmacher-Zeilen"); await noScroll(p, "Analyse");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Buchmacherquote: Darstellung auf dem iPhone (hell/dunkel), Marktpreis-Tabelle in der Analyse", async () => {
+  for (const dark of [false, true]) { const ctx = await newCtx({ auto: true, dark }); const p = await open(ctx, AU, "#/experte/tipps"); await p.waitForSelector(".xtip"); const m = dark ? "dunkel" : "hell";
+    await p.locator(".xtip").first().scrollIntoViewIfNeeded(); await shot(p, "81_buchmacher_tipps_" + m);
+    await p.evaluate(() => { location.hash = "#/tipps"; }); await p.waitForSelector("article.card[data-gid]"); await shot(p, "82_buchmacher_heute_" + m);
+    eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close(); }
+});
+
 ({ srv, url: BASE } = await serve(0));
 let fail = 0, skip = 0;
 for (const t of results) { if (only && !t.name.includes(only)) continue; const s = Date.now(); try { const r = await t.fn(); if (r === "skip") { skip++; console.log(`SKIP ${t.name}`); } else console.log(`PASS ${t.name} (${((Date.now() - s) / 1000).toFixed(1)} s)`); } catch (e) { fail++; console.log(`FAIL ${t.name}\n     ${String(e.message).split("\n")[0]}`); } }

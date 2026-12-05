@@ -252,3 +252,16 @@ table.heatt th, table.heatt td { padding-right: 5px; } table.heatt td.hc { paddi
 .lnk { background: none; border: 0; padding: 8px 0; min-height: 40px; color: var(--accent); font: inherit; font-size: 13px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .btn.fav { min-width: 44px; } .btn.fav.on { color: var(--y); border-color: var(--y); }
 .favrow { flex-wrap: wrap; } .favrow .btn { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Buchmacherquote je Tipp (1.7.3) */
+.bkrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.bk { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; padding: 3px 10px; border-radius: 999px; font-size: 13.5px; line-height: 1.35; background: var(--n-bg); color: var(--n); max-width: 100%; overflow-wrap: anywhere; }
+.bk b { font-variant-numeric: tabular-nums; font-size: 15px; }
+.bk .bk-s { font-weight: 600; }
+.bk .bk-f { font-style: normal; font-size: 12px; font-weight: 650; }
+.bk small { font-size: 11.5px; opacity: .85; }
+.bk.bk-ok { background: var(--g-bg); color: var(--g); }
+.bk.bk-low { background: var(--surface2); color: var(--text2); }
+.bk.bk-asm { background: var(--y-bg); color: var(--y); }
+.bk.bk-none { background: transparent; color: var(--text3); padding-left: 0; }
+.bk-n { display: block; font-size: 11.5px; color: var(--text3); }

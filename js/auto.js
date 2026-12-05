@@ -132,3 +132,50 @@ export function nflTeamStats(rows, n = 8) {
   const out = {}; for (const [t, l] of by) { l.sort((a, b) => a.week - b.week); const w = l.slice(-n); if (w.length < 4) continue; const sum = (f) => w.reduce((s, x) => s + f(x), 0); out[t] = { epa: r2(sum((x) => x.epa) / sum((x) => x.plays) - sum((x) => x.allowedEpa) / sum((x) => x.oppPlays)), plays: r2(sum((x) => x.plays) / w.length), to: r2((sum((x) => x.take) - sum((x) => x.give)) / w.length), n: w.length }; }
   return out;
 }
+
+/* ---------- Zusatzmärkte je Buchmacher: Markt-ID → Preis (gleiche IDs wie js/expert.js) ---------- */
+const lineOk = (x) => isFinite(+x);
+const nice = (x) => String(Math.round(+x * 100) / 100);
+const isHalf = (x) => Math.abs(Math.abs(+x) % 1 - 0.5) < 1e-9;
+/** Bovada-Fußball (Total/Handicap der Hauptlinie, 1X2) in Markt-IDs. Ganze und Viertellinien bleiben draußen (Push/Halbgewinn sind nicht abgebildet). */
+export function bovadaFbToM(bv) {
+  const m = {}; if (!bv) return m;
+  if (bv.odds && bv.odds.length === 3) bv.odds.forEach((x, i) => { if (validDec(x)) m["1x2:" + i] = +x; });
+  if (bv.ou && lineOk(bv.ou.line) && isHalf(bv.ou.line) && validDec(bv.ou.over) && validDec(bv.ou.under)) { m["ou:" + nice(bv.ou.line) + ":o"] = +bv.ou.over; m["ou:" + nice(bv.ou.line) + ":u"] = +bv.ou.under; }
+  if (bv.ah && lineOk(bv.ah.line) && isHalf(bv.ah.line) && validDec(bv.ah.home) && validDec(bv.ah.away)) { m["ah:h:" + nice(bv.ah.line)] = +bv.ah.home; m["ah:a:" + nice(-bv.ah.line)] = +bv.ah.away; }
+  return m;
+}
+/** Bovada-NFL (Moneyline, Spread, Total) in Markt-IDs. Viertellinien bleiben draußen. */
+export function bovadaNflToM(r) {
+  const m = {}; if (!r) return m; const q = (x) => Math.abs((+x * 4) % 1) < 1e-9 && Math.abs((+x * 2) % 1) < 1e-9;
+  if (r.ml && validDec(r.ml.home) && validDec(r.ml.away)) { m["ml:h"] = +r.ml.home; m["ml:a"] = +r.ml.away; }
+  if (r.spread && lineOk(r.spread.line) && q(r.spread.line) && validDec(r.spread.home) && validDec(r.spread.away)) { m["ah:h:" + nice(r.spread.line)] = +r.spread.home; m["ah:a:" + nice(-r.spread.line)] = +r.spread.away; }
+  if (r.tot && lineOk(r.tot.line) && q(r.tot.line) && validDec(r.tot.over) && validDec(r.tot.under)) { m["ou:" + nice(r.tot.line) + ":o"] = +r.tot.over; m["ou:" + nice(r.tot.line) + ":u"] = +r.tot.under; }
+  return m;
+}
+/** Nur Linien behalten, die der Tippexperte überhaupt bewertet (hält auto.json klein). Fußball: nur .5-Linien; NFL: Spread bis ±14,5. */
+export function keepMarket(id, sp) {
+  const p = String(id).split(":"), t = p[0];
+  if (sp === "fb") {
+    if (t === "1x2" || t === "dc" || t === "btts") return true;
+    if (t === "ou") return isHalf(p[1]) && +p[1] >= 0.5 && +p[1] <= 5.5;
+    if (t === "ah") return isHalf(p[2]) && Math.abs(+p[2]) <= 2.5;
+    if (t === "tt") return isHalf(p[2]) && +p[2] >= 0.5 && +p[2] <= 3.5;
+    if (t === "co") return isHalf(p[1]) && +p[1] >= 7.5 && +p[1] <= 12.5;
+    if (t === "yc") return isHalf(p[1]) && +p[1] >= 2.5 && +p[1] <= 5.5;
+    return false;
+  }
+  if (t === "ml") return true;
+  if (t === "ah") return Math.abs(+p[2]) <= 14.5;
+  if (t === "ou") return +p[1] >= 30 && +p[1] <= 65;
+  return false;
+}
+/** books: [{src, m:{id:Preis}}] → {id: [Median, Bestpreis, "Buch1, Buch2" (Anbieter des Bestpreises), Anzahl Bücher]}. Ungültige Preise werden ignoriert. */
+export function mergeBookMarkets(books, sp = "fb") {
+  const by = {};
+  for (const b of books || []) { if (!b || !b.m) continue; for (const [id, v] of Object.entries(b.m)) { if (!validDec(v) || !keepMarket(id, sp)) continue; (by[id] = by[id] || []).push({ src: b.src, v: +v }); } }
+  const out = {};
+  for (const [id, xs] of Object.entries(by)) { const med = medianOdds(xs.map((x) => x.v)), best = bestOdds(xs.map((x) => x.v)); if (med == null || best == null) continue;
+    out[id] = [r2(med), r2(best), [...new Set(xs.filter((x) => Math.abs(x.v - best) < 1e-6).map((x) => x.src))].join(", "), new Set(xs.map((x) => x.src)).size]; }
+  return out;
+}

@@ -34,6 +34,14 @@ def dec(price):
     v = fl(price.get('decimal'))
     return v if v is not None and 1 < v < 100 else None
 
+def hline(price):
+    """Linie eines Preises. Bei Splitlinien (z. B. 2,5/3,0) steht die zweite Hälfte in handicap2: echte Linie = Mittel (2,75)."""
+    if not price: return None
+    a = fl(price.get('handicap'))
+    b = fl(price.get('handicap2'))
+    if a is None: return None
+    return round((a + b) / 2, 4) if b is not None else a
+
 def berlin_ts(ms):
     try:
         dt = datetime.datetime.fromtimestamp(int(ms) / 1000, tz=BER)
@@ -88,7 +96,7 @@ def parse_markets(ev, nfl):
                 op = next((o for o in outs if o.get('type') == 'O'), None)
                 up = next((o for o in outs if o.get('type') == 'U'), None)
                 if op and up:
-                    line = fl((op.get('price') or {}).get('handicap'))
+                    line = hline(op.get('price'))
                     ov, un = dec(op.get('price')), dec(up.get('price'))
                     if line is not None and ov and un:
                         ou = {'line': line, 'over': round(ov, 4), 'under': round(un, 4)}
@@ -96,7 +104,7 @@ def parse_markets(ev, nfl):
                 ho = next((o for o in outs if o.get('type') == 'H'), None)
                 ao = next((o for o in outs if o.get('type') == 'A'), None)
                 if ho and ao:
-                    line = fl((ho.get('price') or {}).get('handicap'))
+                    line = hline(ho.get('price'))
                     hv, av = dec(ho.get('price')), dec(ao.get('price'))
                     if line is not None and hv and av:
                         ah = {'line': line, 'home': round(hv, 4), 'away': round(av, 4)}

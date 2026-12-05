@@ -113,3 +113,19 @@ test("Hooks: gelernte Kalibrierung und Auto-Log-Kandidaten aus den Modellzeilen 
   const cands = C.buildCandidates(rows, { model, autoFx: {}, inputs: {}, factorsOn: true, cap: {}, oddsSrc: () => "football-data" }); assert.equal(cands.length, rows.length); const f = cands.find((c) => c.sp === "fb"); assert.ok(f.lam0[0] > 0 && f.names.length === 3 && Math.abs(f.p.reduce((a, b) => a + b) - 1) < 1e-9);
   const withOdds = cands.find((c) => c.odds); assert.ok(withOdds && Math.abs(withOdds.mk.reduce((a, b) => a + b) - 1) < 1e-9 && withOdds.oddsSrc === "football-data");
 });
+
+/* ---------- Zusatzmärkte je Buchmacher (1.7.3) ---------- */
+test("bovadaFbToM/bovadaNflToM: IDs wie im Experten, ganze und Viertellinien bleiben draußen", () => {
+  const m = A.bovadaFbToM({ odds: [2, 3.4, 3.8], ou: { line: 2.5, over: 1.9, under: 1.95 }, ah: { line: -0.5, home: 1.8, away: 2.05 } });
+  assert.equal(m["1x2:0"], 2); assert.equal(m["ou:2.5:o"], 1.9); assert.equal(m["ou:2.5:u"], 1.95); assert.equal(m["ah:h:-0.5"], 1.8); assert.equal(m["ah:a:0.5"], 2.05);
+  const q = A.bovadaFbToM({ ou: { line: 2.75, over: 1.9, under: 1.9 }, ah: { line: 0, home: 1.9, away: 1.9 } }); assert.deepEqual(Object.keys(q), []);
+  const n = A.bovadaNflToM({ ml: { home: 1.5, away: 2.6 }, spread: { line: -6.5, home: 1.91, away: 1.91 }, tot: { line: 47.5, over: 1.9, under: 1.92 } });
+  assert.equal(n["ml:h"], 1.5); assert.equal(n["ah:h:-6.5"], 1.91); assert.equal(n["ah:a:6.5"], 1.91); assert.equal(n["ou:47.5:u"], 1.92);
+  assert.deepEqual(A.bovadaNflToM({ spread: { line: -6.25, home: 1.9, away: 1.9 } }), {});
+});
+test("mergeBookMarkets: Median, Bestpreis, Anbieter des Bestpreises, ungültige Preise ignoriert", () => {
+  const r = A.mergeBookMarkets([{ src: "A", m: { "btts:y": 1.8, "co:9.5:o": 1.9 } }, { src: "B", m: { "btts:y": 1.9, "btts:n": 150, "co:9.5:o": 1.9 } }, { src: "C", m: { "btts:y": 1.7, "ou:2.5:o": 0.5 } }]);
+  assert.deepEqual(r["btts:y"], [1.8, 1.9, "B", 3]); assert.deepEqual(r["co:9.5:o"], [1.9, 1.9, "A, B", 2]); assert.equal(r["btts:n"], undefined); assert.equal(r["ou:2.5:o"], undefined);
+  assert.deepEqual(A.mergeBookMarkets(null), {}); assert.equal(A.mergeBookMarkets([{ src: "A", m: { "ah:h:1": 1.9 } }])["ah:h:1"], undefined); // ganze Fußball-Linie raus
+  assert.ok(A.mergeBookMarkets([{ src: "A", m: { "ah:h:-3": 1.9 } }], "nfl")["ah:h:-3"]); // NFL: ganze Linien ok
+});

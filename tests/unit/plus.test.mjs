@@ -22,3 +22,8 @@ test("slipText: Beine, Gesamtchance, Hinweis, keine persönlichen Daten", () => 
   const t = PL.slipText([{ label: "Über 1,5 Tore", p: 0.8, fair: 1.25, g: { ts: "2026-12-06 15:30" } }], { P: 0.8, fair: 1.25 }, () => "A – B", (x) => x);
   assert.ok(/1\. A – B \(2026-12-06 15:30 MEZ\): Über 1,5 Tore – Chance 80 %/.test(t) && /keine Gewinngarantie/.test(t));
 });
+
+test("slipText: Buchmacher-Quote je Bein oder „– keine Quote“", () => {
+  const t = PL.slipText([{ label: "Beide treffen: ja", p: 0.6, fair: 1.67, g: { ts: "2026-12-06 15:30" }, bk: { odds: 1.8, best: 1.9, bestSrc: "Unibet", minOdds: 1.7 } }, { label: "Über 9,5 Ecken", p: 0.5, fair: 2, g: { ts: "2026-12-06 15:30" }, bk: { odds: null } }], null, () => "A – B", (x) => x);
+  assert.match(t, /Buchmacher-Quote 1,90 \(Unibet\)/); assert.match(t, /– keine Quote/);
+});

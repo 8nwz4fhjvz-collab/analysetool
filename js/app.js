@@ -1,5 +1,6 @@
 // Analysetool PWA: Oberfläche, Routing, Zustand. Rechenkern: model.js (aus der Canvas-Page extrahiert), Live-Abruf: live.js, Speicher: store.js.
 import { openStore } from "./store.js";
+import * as EX from "./expert.js";
 import * as M from "./model.js";
 import * as LV from "./live.js";
 import * as C from "./calc.js";
@@ -12,7 +13,7 @@ import { createExpert } from "./expertui.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.7.2";
+const APP_VERSION = "1.7.3";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -74,11 +75,18 @@ function cardLines(r) {
   if (r.warn.length) ln.push("Hinweis: " + r.warn.join("; "));
   return ln;
 }
+/** Buchmacherquote des Spitzentipps einer Karte (Heute, Top-Tipps, Spiele): Bestpreis mit Anbieter, grün ab „lohnt ab“. */
+function bkTop(r) {
+  const v = EX.topBook(r); if (!v) return "";
+  if (v.k === "none" || v.k === "asm") return `<span class="bk bk-${v.k}" data-bk="${v.k}">${esc(v.text)}</span>`;
+  return `<span class="bk bk-${v.k}" data-bk="${v.k}">Buchmacher <b>${D(v.o, 2)}</b>${v.src ? ` <span class="bk-s">(${esc(v.src)})</span>` : ""} <i class="bk-f">${v.k === "ok" ? "✓ ≥ lohnt ab" : "unter lohnt ab"}</i></span>`;
+}
 function cardHtml(r, when, rank, extra) {
   const g = r.g; S.ctx.set(g.id, [r, when, rank, extra]); const night = parseInt(g.ts.slice(11, 13), 10) < 6; const open = S.open.has(g.id);
   return `<article class="card" data-gid="${g.id}"><div class="meta"><span>${esc((rank ? rank + ". " : "") + when + (night ? " (US-Abend)" : "") + " · " + S.model.compName(g.comp) + (g.extra ? " · " + g.extra : ""))}</span></div>
   <h3 class="title">${esc(gTitle(g))}</h3>${probBar(r.o, g.sp === "fb" ? ["Heim", "Remis", "Gast"] : [g.h, g.a])}
   <div class="tip">${esc("Tipp: " + r.tip + " (" + P(r.pTop, 0) + ")" + (extra ? " · " + extra : ""))}</div>
+  <div class="bkrow">${bkTop(r)}</div>
   <div class="pills">${pill(ampVal(r.edge))}${pill(ampData(r))}</div>
   <div class="row"><button class="btn grow" data-act="toggle" data-id="${g.id}" aria-expanded="${open}">${open ? "Weniger" : "Details"}</button><button class="btn primary grow" data-act="open" data-id="${g.id}">Vollanalyse</button></div>
   ${open ? `<div class="detail">${cardLines(r).map((l) => `<div>${esc(l)}</div>`).join("")}</div>` : ""}</article>`;
@@ -207,6 +215,15 @@ function viewTipps() {
 /* ---------- Analyse ---------- */
 function setCur(o) { S.cur = o; }
 /** Quellen und beste Quote zu einem Spiel (Fußball 1X2 + OU/AH, NFL Preise). */
+/** Alle Märkte mit Buchmacherpreis zu einem Spiel (Bestpreis, Anbieter, Ø), eingeklappt. Nur was eine Quelle wirklich liefert. */
+function marketPricesHtml(g, m) {
+  const mm = m && m.m; if (!mm) return ""; const ids = Object.keys(mm); if (!ids.length) return "";
+  const nm = g.sp === "fb" ? { h: S.model.fbNm(g.h), a: S.model.fbNm(g.a) } : { h: S.model.NFL_NAMES[g.h] || g.h, a: S.model.NFL_NAMES[g.a] || g.a };
+  const ord = { "1x2": 0, ml: 0, dc: 1, btts: 2, ou: 3, ah: 4, tt: 5, co: 6, yc: 7 }; const fam = (id) => id.split(":")[0];
+  ids.sort((a, b) => (ord[fam(a)] - ord[fam(b)]) || a.localeCompare(b, "de", { numeric: true }));
+  const rows = ids.map((id) => { const [o, b, src, n] = mm[id]; let lab; try { lab = EX.label(id, nm, g.sp); } catch (e) { lab = id; } return `<tr><td>${esc(lab)}${fam(id) === "yc" ? " <span class=\"tiny muted\">(Rot zählt doppelt)</span>" : ""}</td><td class="r"><b>${D(b, 2)}</b></td><td>${esc(src)}</td><td class="r">${n > 1 ? D(o, 2) : "–"}</td></tr>`; });
+  return `<details class="fold"><summary>Buchmacherpreise aller Märkte (${ids.length})</summary><div class="fold-body"><div class="scroll-x"><table class="t"><thead><tr><th>Markt</th><th class="r">Beste Quote</th><th>Anbieter</th><th class="r">Ø</th></tr></thead><tbody>${rows.join("")}</tbody></table></div><p class="hint">Quellen: ${esc((m.books || [m.src]).join(", "))}. Öffentliche Quoten ohne Login, nicht zum Wetten gedacht – Preise beim Anbieter prüfen.</p></div></details>`;
+}
 function oddsSourcesHtml(g) {
   if (!g) return "";
   const k = g.ts + "|" + g.h + "|" + g.a; const m = g.oddsMeta || (S.oddsMeta && S.oddsMeta[k]);
@@ -217,7 +234,7 @@ function oddsSourcesHtml(g) {
     if (m.ml) bits.push("Moneyline " + esc(g.h) + " " + D(m.ml.home, 2) + " / " + esc(g.a) + " " + D(m.ml.away, 2));
     if (m.spread) bits.push("Spread Heim " + SG(m.spread.line, 1) + ": " + D(m.spread.home, 2) + " / " + D(m.spread.away, 2));
     if (m.tot) bits.push("Total " + D(m.tot.line, 1) + ": Über " + D(m.tot.over, 2) + " / Unter " + D(m.tot.under, 2));
-    return bits.length ? `<p class="hint">Buchmacher (${esc(m.src || "Bovada")}): ${bits.join(" · ")}.</p>` : "";
+    return (bits.length ? `<p class="hint">Buchmacher (${esc((m.books || [m.src || "Bovada"]).join(", "))}): ${bits.join(" · ")}.</p>` : "") + marketPricesHtml(g, m);
   }
   if (!m && !srcName) return "";
   const names = ["Heim", "Remis", "Gast"]; let html = "";
@@ -231,7 +248,7 @@ function oddsSourcesHtml(g) {
   if (m && m.ou) extra.push("Über/Unter " + D(m.ou.line, 1) + ": " + D(m.ou.over, 2) + " / " + D(m.ou.under, 2) + " (" + (m.ou.src || "Bovada") + ")");
   if (m && m.ah) extra.push("Handicap Heim " + SG(m.ah.line, 1) + ": " + D(m.ah.home, 2) + " / " + D(m.ah.away, 2) + " (" + (m.ah.src || "Bovada") + ")");
   const multi = m && m.sources && m.sources.length > 1;
-  return html + `<p class="hint">Quelle der Modellquote: ${esc(srcName) || "unbekannt"}.${multi ? " Die Modellquote ist der Median über die Quellen (Marge wie bisher proportional entfernt). „Beste Quote“ ist der höchste Dezimalpreis je Ausgang." : ""} ${extra.join(". ")}</p>`;
+  return html + marketPricesHtml(g, m) + `<p class="hint">Quelle der Modellquote: ${esc(srcName) || "unbekannt"}.${multi ? " Die Modellquote ist der Median über die Quellen (Marge wie bisher proportional entfernt). „Beste Quote“ ist der höchste Dezimalpreis je Ausgang." : ""} ${extra.join(". ")}</p>`;
 }
 function detailFb(g, hk, ak, cmp, withOdds) {
   const m = S.model; const lam0 = m.fbLam(hk, ak, cmp); const fkey = T.keyFb(g, hk, ak); const fe = T.fbEffect(fkey); const lam = fe ? { ...lam0, lh: lam0.lh * fe.fh, la: lam0.la * fe.fa } : lam0; const gr0 = M.grid(lam.lh, lam.la, lam.rho); const o0 = M.outcome(gr0);

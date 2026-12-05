@@ -46,6 +46,8 @@ export function label(id, nm, sp = "fb") {
     case "ou": return (p[2] === "o" ? "Über " : "Unter ") + fmtL(+p[1]) + " " + unit;
     case "tt": return T(p[1]) + " " + (p[3] === "o" ? "über " : "unter ") + fmtL(+p[2]) + " " + unit + " (Teamtotal)";
     case "btts": return p[1] === "y" ? "Beide treffen: ja" : "Beide treffen: nein";
+    case "co": return (p[2] === "o" ? "Über " : "Unter ") + fmtL(+p[1]) + " Ecken";
+    case "yc": return (p[2] === "o" ? "Über " : "Unter ") + fmtL(+p[1]) + " Karten";
   }
   return id;
 }
@@ -82,9 +84,11 @@ export function marketIds(r) {
     const ouL = [0.5, 1.5, 2.5, 3.5, 4.5]; const ahL = [-2.5, -1.5, 1.5, 2.5];
     if (g.oddsMeta && g.oddsMeta.ou && isFinite(+g.oddsMeta.ou.line) && !ouL.includes(+g.oddsMeta.ou.line)) ouL.push(+g.oddsMeta.ou.line);
     if (g.oddsMeta && g.oddsMeta.ah && isFinite(+g.oddsMeta.ah.line)) { const L = +g.oddsMeta.ah.line; if (!ahL.includes(L)) ahL.push(L); if (!ahL.includes(-L) && L !== 0) ahL.push(-L); }
+    const ttL = [0.5, 1.5, 2.5]; const mm = g.oddsMeta && g.oddsMeta.m;
+    if (mm) for (const id of Object.keys(mm)) { const q = id.split(":"); if (q[0] === "ou" && !ouL.includes(+q[1])) ouL.push(+q[1]); else if (q[0] === "ah" && !ahL.includes(+q[2])) ahL.push(+q[2]); else if (q[0] === "tt" && !ttL.includes(+q[2])) ttL.push(+q[2]); }
     for (const L of ouL) ids.push("ou:" + L + ":o", "ou:" + L + ":u");
     for (const L of ahL) ids.push("ah:h:" + L, "ah:a:" + L);
-    for (const L of [0.5, 1.5, 2.5]) ids.push("tt:h:" + L + ":o", "tt:h:" + L + ":u", "tt:a:" + L + ":o", "tt:a:" + L + ":u");
+    for (const L of ttL) ids.push("tt:h:" + L + ":o", "tt:h:" + L + ":u", "tt:a:" + L + ":o", "tt:a:" + L + ":u");
   } else {
     ids.push("ml:h", "ml:a");
     const mk = g.mk !== null && g.mk !== undefined ? g.mk : -r.mg; const lines = new Set();
@@ -95,6 +99,9 @@ export function marketIds(r) {
     const tot = g.tot !== null && g.tot !== undefined ? g.tot : r.exp; const tl = new Set(); if (g.tot !== null && g.tot !== undefined) tl.add(g.tot);
     if (g.oddsMeta && g.oddsMeta.tot && isFinite(+g.oddsMeta.tot.line)) tl.add(+g.oddsMeta.tot.line);
     for (const d of [-10, -7, -4, 4, 7, 10]) tl.add(half(tot + d));
+    const mm = g.oddsMeta && g.oddsMeta.m;
+    if (mm) for (const id of Object.keys(mm)) { const q = id.split(":"); if (q[0] === "ah" && q[1] === "h" && Math.abs(+q[2] - mk) <= 10) lines.add(+q[2]); if (q[0] === "ou" && Math.abs(+q[1] - tot) <= 10) tl.add(+q[1]); }
+    for (const L of lines) { ids.push("ah:h:" + L, "ah:a:" + -L); }
     for (const L of tl) ids.push("ou:" + L + ":o", "ou:" + L + ":u");
     const eh = (r.exp + r.mg) / 2, ea = (r.exp - r.mg) / 2;
     for (const [s, e] of [["h", eh], ["a", ea]]) for (const d of [-7, -3, 3, 7]) { const L = half(e + d); ids.push("tt:" + s + ":" + L + ":o", "tt:" + s + ":" + L + ":u"); }
@@ -117,6 +124,8 @@ export function dists(r) {
 export function bookOdds(r, id) {
   const g = r.g, p = String(id).split(":"), meta = g.oddsMeta || {};
   const near = (a, b) => isFinite(a) && isFinite(b) && Math.abs(a - b) < 1e-9;
+  const mr = meta.m && p[0] !== "1x2" ? meta.m[id] : null;
+  if (mr && mr.length >= 3 && mr[1] > 1) return { o: mr[0], src: mr[3] > 1 ? "Ø aus " + mr[3] + " Anbietern" : mr[2], best: mr[1], bestSrc: mr[2], n: mr[3] || 1 };
   if (g.sp === "fb" && p[0] === "1x2" && g.odds && g.odds.length === 3 && g.odds.every((x) => x > 1)) {
     const i = +p[1]; const rec = { o: g.odds[i], src: g.oddsSrc || (meta.src) || "Ø-Quote" };
     if (meta.best && meta.best[i]) { rec.best = meta.best[i]; rec.bestSrc = (meta.bestSrc && meta.bestSrc[i] && meta.bestSrc[i].join(", ")) || ""; }
@@ -143,6 +152,20 @@ export function bookOdds(r, id) {
       return { o: EXPERT.nfl.std, src: "Standardquote 1,91 angenommen (Linie vom Markt, Preis nicht)", assumed: true };
   }
   return null;
+}
+/** Darstellung der Buchmacherquote zu einem Bein: {k: ok|low|asm|none, o, src, text}. ok = Bestpreis ≥ „lohnt ab“ (nur dann rechnerisch Value), low = darunter, asm = Preis nur angenommen, none = keine Quote. */
+export function bookView(t) {
+  if (!t || !t.odds || !(t.odds > 1)) return { k: "none", o: null, src: "", text: "– keine Quote" };
+  if (t.assumed) return { k: "asm", o: t.odds, src: "", text: "≈ " + M.D(t.odds, 2) + " angenommen" };
+  const price = t.best && t.best > 1 ? t.best : t.odds; const src = (t.best && t.best > 1 ? t.bestSrc : "") || t.oddsSrc || "";
+  const ok = isFinite(t.minOdds) && price >= t.minOdds - 1e-9; const mark = t.approx ? "≈ " : "";
+  return { k: ok ? "ok" : "low", o: price, src, text: "Buchmacher " + mark + M.D(price, 2) + (src ? " (" + src + ")" : ""), ok, approx: !!t.approx };
+}
+/** Bein „Spitzentipp“ einer Modellzeile (Fußball 1X2-Favorit, NFL Sieger) samt Buchmacherquote. */
+export function topBook(r) {
+  if (!r || !r.o) return null; const g = r.g; const id = g.sp === "fb" ? "1x2:" + r.o.indexOf(Math.max(...r.o)) : (r.o[0] >= r.o[1] ? "ml:h" : "ml:a");
+  const bo = bookOdds(r, id); const lo = Math.max(0.001, r.pTop - EXPERT.bandC);
+  return bookView({ odds: bo ? bo.o : null, best: bo ? bo.best : null, bestSrc: bo ? bo.bestSrc : "", oddsSrc: bo ? bo.src : "", assumed: !!(bo && bo.assumed), minOdds: 1 / lo });
 }
 /** Sicherheit und Einstufung eines Beins. */
 export function rate(p, lo, warnHard, warnSoft) {

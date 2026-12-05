@@ -77,10 +77,13 @@ note("nfl_qb", "ESPN Depthchart + Injuries (QB1-Status)", depthOk > 10, `${depth
 /* ---------- 8) Faktoren je Spiel ---------- */
 const expGd = (m) => { try { const l = model.fbLam(m.h, m.a, "auto"); return l.lh - l.la; } catch (e) { return null; } };
 const seasonStart = TODAY.slice(5, 7) >= "07" ? TODAY.slice(0, 4) + "-07-01" : (+TODAY.slice(0, 4) - 1) + "-07-01"; const tables = {}; const tab = (comp) => (tables[comp] = tables[comp] || A.leagueTable(matches, comp, seasonStart));
+const kmb = rj(WORK + "/kambi_odds.json", null);
+if (kmb && (kmb.fbN || kmb.nflN)) note("kambi", "Unibet über Kambi (öffentliche Angebots-API, ohne Login)", true, `${kmb.fbN || 0} Fußball-, ${kmb.nflN || 0} NFL-Spiele, ${kmb.lists || 0} Ligalisten, ${kmb.details || 0} Detailabrufe, ${kmb.extraQuotes || 0} Zusatzquoten, nicht zugeordnet ${kmb.unmatchedN || 0}`, (kmb.fbN || 0) + (kmb.nflN || 0));
+else note("kambi", "Unibet über Kambi (öffentliche Angebots-API, ohne Login)", false, kmb ? "keine zugeordneten Spiele" : "Datei fehlt (Pipeline-Schritt odds_kambi.py)");
 const bov = rj(WORK + "/bovada_odds.json", null);
 if (bov && (bov.fbN || bov.nflN)) note("bovada", "Bovada (öffentliche Coupon-JSON, ohne Login)", true, `${bov.fbN || 0} Fußball-, ${bov.nflN || 0} NFL-Spiele, ${bov.pathsOk || 0}/${bov.paths || 0} Pfade, nicht zugeordnet ${bov.unmatchedN || 0}`, (bov.fbN || 0) + (bov.nflN || 0));
 else note("bovada", "Bovada (öffentliche Coupon-JSON, ohne Login)", false, bov ? "keine zugeordneten Spiele" : "Datei fehlt (Pipeline-Schritt odds_bovada.py)");
-const fb = {}; const cov = {}; const ensureCov = (c) => (cov[c] = cov[c] || { n: 0, odds: 0, oddsEspn: 0, oddsBovada: 0, oddsMulti: 0, form: 0, rest: 0, trav: 0, mot: 0, h2h: 0, wx: 0, inj: 0, derby: 0 });
+const fb = {}; const cov = {}; const ensureCov = (c) => (cov[c] = cov[c] || { n: 0, odds: 0, oddsEspn: 0, oddsBovada: 0, oddsUnibet: 0, oddsMulti: 0, mBtts: 0, mCorners: 0, mCards: 0, form: 0, rest: 0, trav: 0, mot: 0, h2h: 0, wx: 0, inj: 0, derby: 0 });
 for (const g of FBG) {
   const key = g.ts + "|" + g.h + "|" + g.a; const f = {}; const c = ensureCov(g.comp); c.n++;
   const fh = A.formValue(sched, g.h, g.ts, expGd), fa = A.formValue(sched, g.a, g.ts, expGd); if (fh !== null && fa !== null) { f.form_h = fh; f.form_a = fa; c.form++; }
@@ -93,16 +96,23 @@ for (const g of FBG) {
   const srcs = []; if (g.odds && g.odds.length === 3) srcs.push({ src: "football-data", o: g.odds });
   const e = espnOdds.get(g.h + "|" + g.a); if (e) srcs.push({ src: "ESPN/DraftKings", o: e });
   const bv = bov && bov.fb && bov.fb[key]; if (bv && bv.odds && bv.odds.length === 3) srcs.push({ src: "Bovada", o: bv.odds, ou: bv.ou, ah: bv.ah });
+  const kv = kmb && kmb.fb && kmb.fb[key]; if (kv && kv.x12 && kv.x12.length === 3) srcs.push({ src: "Unibet", o: kv.x12 });
   const odds = A.mergeFbOdds(srcs);
+  if (odds) { const books = srcs.map((s) => ({ src: s.src, m: Object.fromEntries(s.o.map((x, i) => ["1x2:" + i, x])) })); if (bv) books.push({ src: "Bovada", m: A.bovadaFbToM({ ou: bv.ou, ah: bv.ah }) }); if (kv && kv.m) books.push({ src: "Unibet", m: kv.m });
+    const mm = A.mergeBookMarkets(books, "fb"); odds.m = mm; odds.books = [...new Set(books.map((b) => b.src))]; const kinds = new Set(Object.keys(mm).map((i) => i.split(":")[0])); if (kinds.has("btts")) c.mBtts = (c.mBtts || 0) + 1; if (kinds.has("co")) c.mCorners = (c.mCorners || 0) + 1; if (kinds.has("yc")) c.mCards = (c.mCards || 0) + 1; if (kv) c.oddsUnibet = (c.oddsUnibet || 0) + 1; }
   if (odds) { if (odds.sources.some((s) => s.src === "football-data")) c.odds++; if (odds.sources.some((s) => s.src === "ESPN/DraftKings")) c.oddsEspn++; if (odds.sources.some((s) => s.src === "Bovada")) c.oddsBovada++; if (odds.sources.length > 1) c.oddsMulti++; }
   fb[key] = { f, wx, inj, odds, na: Object.keys(f).length };
 }
 { const ft = rj(WORK + "/fb_team.json", null); if (ft && ft.teams && Object.keys(ft.teams).length > 50) { wj(DATA + "/fb_team.json", ft); console.log(`fb_team.json: ${Object.keys(ft.teams).length} Teams, H2H ${Object.keys(ft.h2h || {}).length}`); } else console.log("fb_team.json: keine neuen Daten (alter Stand bleibt)"); }
 const nflTeam = rj(WORK + "/nfl_team.json", null); { const n = nflTeam ? Object.keys(nflTeam.teams).length : 0; const pb = nflTeam ? Object.values(nflTeam.teams).filter((t) => t.pbp).length : 0; note("nfl_team", "NFL-Teamvergleich (nflverse games.csv, stats_team_week, play_by_play)", n >= 30 && pb >= 30, nflTeam ? `${n} Teams, Play-by-Play-Daten für ${pb}, H2H ${Object.keys(nflTeam.h2h).length} Paarungen, Saison ${nflTeam.season}` : "nicht erzeugt", n); }
+const nflOdds = (nk, bno) => { const kn = kmb && kmb.nfl && kmb.nfl[nk]; if (!bno && !kn) return null; const books = []; if (bno) books.push({ src: "Bovada", m: A.bovadaNflToM(bno) }); if (kn && kn.m) books.push({ src: "Unibet", m: kn.m });
+  const m = A.mergeBookMarkets(books, "nfl"); const base = bno ? { src: "Bovada", ml: bno.ml || null, spread: bno.spread || null, tot: bno.tot || null } : { src: "Unibet", ml: null, spread: null, tot: null };
+  if (!bno && m["ml:h"]) base.ml = { home: m["ml:h"][1], away: m["ml:a"] ? m["ml:a"][1] : null };
+  return { ...base, m, books: [...new Set(books.map((b) => b.src))] }; };
 const nflOut = {}; for (const g of NFLG) { const f = {}; const st = nflStats; const q1 = qb[g.h], q2 = qb[g.a]; if (q1 && q2) { f.qb_h = q1.p; f.qb_a = q2.p; }
   if (st && st[g.h] && st[g.a]) { f.epa_h = st[g.h].epa; f.epa_a = st[g.a].epa; f.pace_h = r1(st[g.h].plays - 63); f.pace_a = r1(st[g.a].plays - 63); f.to_h = st[g.h].to; f.to_a = st[g.a].to; }
   const nk = g.ts + "|" + g.h + "|" + g.a; const bno = bov && bov.nfl && bov.nfl[nk];
-  nflOut[nk] = { f, qb: { h: q1 || null, a: q2 || null }, na: Object.keys(f).length, odds: bno ? { src: "Bovada", ml: bno.ml || null, spread: bno.spread || null, tot: bno.tot || null } : null }; }
+  nflOut[nk] = { f, qb: { h: q1 || null, a: q2 || null }, na: Object.keys(f).length, odds: nflOdds(nk, bno) }; }
 function r1(x) { return Math.round(x * 10) / 10; }
 if (!qb || !Object.keys(qb).length) console.log("Hinweis: keine QB-Daten");
 
@@ -125,4 +135,4 @@ const fetched = Object.values(bySrc);
 const auto = { schema: 1, generatedAt: new Date().toISOString(), today: TODAY, fb, nfl: nflOut, nflTeam, fpl: fpl ? { gw: fpl.gw, at: fpl.at, fresh: fplFresh } : null, nflStats: nflStats || null, coverage: cov, espnOddsN: espnN, sources: srcLog.concat(fetched.map((s) => ({ id: "fetch:" + s.name, name: s.name, ok: s.fail === 0, at: s.last ? s.last.replace(" ", "T") + ":00" : null, detail: `${s.ok} Dateien ok, ${s.fail} Fehler${s.kept ? " (alte Datei behalten: " + s.kept + ")" : ""}`, n: s.ok }))), notes: { fpl_unmatched: fpl ? fpl.unmatched : [] } };
 wj(DATA + "/auto.json", auto);
 const sum = (k) => Object.values(cov).reduce((s, c) => s + (c[k] || 0), 0); const nOdds = Object.values(fb).filter((x) => x.odds && x.odds.o).length; const nNflO = Object.values(nflOut).filter((x) => x.odds && (x.odds.ml || x.odds.spread || x.odds.tot)).length;
-console.log(`auto.json: ${Object.keys(fb).length} Fußball-, ${Object.keys(nflOut).length} NFL-Spiele; Faktoren form ${sum("form")}, rest ${sum("rest")}, trav ${sum("trav")}, mot ${sum("mot")}, h2h ${sum("h2h")}, wx ${sum("wx")}, inj ${sum("inj")}; Quoten ${nOdds}/${Object.keys(fb).length} (fd ${sum("odds")}, ESPN ${sum("oddsEspn")}, Bovada ${sum("oddsBovada")}, mehrere ${sum("oddsMulti")}); NFL-Quoten Bovada ${nNflO}/${Object.keys(nflOut).length}`);
+console.log(`auto.json: ${Object.keys(fb).length} Fußball-, ${Object.keys(nflOut).length} NFL-Spiele; Faktoren form ${sum("form")}, rest ${sum("rest")}, trav ${sum("trav")}, mot ${sum("mot")}, h2h ${sum("h2h")}, wx ${sum("wx")}, inj ${sum("inj")}; Quoten ${nOdds}/${Object.keys(fb).length} (fd ${sum("odds")}, ESPN ${sum("oddsEspn")}, Bovada ${sum("oddsBovada")}, Unibet ${sum("oddsUnibet")}, mehrere ${sum("oddsMulti")}); Zusatzmärkte BTTS ${sum("mBtts")}, Ecken ${sum("mCorners")}, Karten ${sum("mCards")}; NFL-Quoten ${nNflO}/${Object.keys(nflOut).length}`);

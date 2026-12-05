@@ -1,5 +1,6 @@
 // Zusatzfunktionen 1.7.0 (rein, ohne DOM): Linienbewegungen (aus dem Prognose-Log der Pipeline), Teamsuche, Favoriten, Schein als Text.
 import * as M from "./model.js";
+import { bookView } from "./expert.js";
 
 /** Schwellen für „stark bewegt“: Fußball 1X2-Wahrscheinlichkeit (ohne Marge) ≥ 5 pp; NFL Spread ≥ 1,5 Punkte oder über 3/7, Total ≥ 2 Punkte. */
 export const MOVE = { fbPp: 0.05, nflSpread: 1.5, nflTotal: 2, keys: [3, 7] };
@@ -36,7 +37,7 @@ export function gamesOf(fav, games, today, dayOf = (g) => g.ts.slice(0, 10)) {
 export const toggleFav = (list, fav) => (list.includes(fav) ? list.filter((x) => x !== fav) : [...list, fav]);
 /** Schein als teilbarer Klartext (ohne persönliche Daten). legs: [{label, p, fair, odds, g:{ts}}], title(g), ev: slipEval-Ergebnis */
 export function slipText(legs, ev, title, fmtTs) {
-  const L = ["Mein Schein (Analysetool)"]; legs.forEach((l, i) => L.push(`${i + 1}. ${title(l.g)} (${fmtTs(l.g.ts)} MEZ): ${l.label} – Chance ${M.D(l.p * 100, 0)} %, fair ${M.D(l.fair, 2)}${l.odds ? ", Quote " + M.D(l.odds, 2) : ""}`));
+  const L = ["Mein Schein (Analysetool)"]; legs.forEach((l, i) => L.push(`${i + 1}. ${title(l.g)} (${fmtTs(l.g.ts)} MEZ): ${l.label} – Chance ${M.D(l.p * 100, 0)} %, fair ${M.D(l.fair, 2)}${l.odds ? ", eigene Quote " + M.D(l.odds, 2) : ""}${l.bk !== undefined ? ", " + bookView(l.bk).text.replace("Buchmacher ", "Buchmacher-Quote ") : ""}`));
   if (ev) L.push(`Trefferchance gesamt ${M.D(ev.P * 100, ev.P < 0.1 ? 1 : 0)} %, faire Gesamtquote ${M.D(ev.fair, 2)}${ev.odds ? ", angeboten " + M.D(ev.odds, 2) : ""}.`);
   L.push("Wahrscheinlichkeiten, keine Gewinngarantie. Glücksspiel kann süchtig machen – Hilfe: check-dein-spiel.de, Tel. 0800 1 37 27 00.");
   return L.join("\n");
