@@ -69,13 +69,32 @@ export function createExpert(d) {
       <div class="xrn"><span><b>${pc(t.p)}</b> Chance</span><span><b>${D(t.fair, 2)}</b> fair</span><span><b>${D(t.minOdds, 2)}</b> lohnt ab</span>${t.odds ? `<span><b>${SG(t.edge * 100, 1)} %</b> EV bei ${D(t.odds, 2)}</span>` : ""}${t.extra ? "" : `<button class="btn sm" data-act="xadd" data-k="${esc(t.key)}" data-m="${esc(t.id)}" ${inSlip ? "disabled" : ""}>${inSlip ? "Im Schein" : "+ Schein"}</button>`}</div>
       <div class="xrw">${esc(t.fam)}${t.alt ? " · Alternativlinie" : ""}${t.extra ? " · nur Fair-Quote, nicht kombinierbar" : ""}${why ? " · " + esc(why) : ""}</div>${warnHtml(t)}</li>`;
   }
+  /** Gemeinsame Wettenliste eines Spiels (Experte › Je Spiel und Analyse › Spiel). Von gut nach schlecht, Ampel, Begründung, „+ Schein“. */
+  function gameBetsList(key, o = {}) {
+    const pm = o.pMax !== undefined ? o.pMax : (u().exMini ? 1 : E.EXPERT.pMax);
+    const legs = sortLegs(legsOfGame(key).filter((t) => t.p <= pm), o.sort || u().exSort);
+    const c = { g: 0, y: 0, r: 0 }; for (const t of legs) c[t.rating.t]++;
+    const n = (u().exAll[key] || o.all) ? legs.length : Math.min(o.n || 8, legs.length);
+    const body = legs.length
+      ? `<ol class="xlist">${legs.slice(0, n).map(legRow).join("")}</ol>${legs.length > n ? `<button class="btn" data-act="xall" data-v="${esc(key)}">Alle ${legs.length} Märkte zeigen</button>` : ""}`
+      : `<div class="hint">Kein bewertbarer Markt für dieses Spiel.</div>`;
+    return { legs, c, n, best: legs[0], body };
+  }
+  const betsHint = (sp) => `<p class="hint">Von gut nach schlecht: grün „solide“, gelb „riskant“, rot „Finger weg“. Die Ampel sagt, wie oft ein Bein trifft – kein Gewinnversprechen.${sp === "fb" ? " Fußball zusätzlich Ecken, Gelbe Karten und Halbzeit (nur Fair-Quote, nicht kombinierbar)." : ""} <button type="button" class="lnk" data-act="xspiele">Experte › Je Spiel</button></p>`;
+  const sortBar = () => `<div><div class="hint" style="margin-bottom:6px">Sortieren innerhalb der Ampel</div>${seg([["sicher", "Sicherheit"], ["quote", "Quote"], ["ev", "Erwartungswert"]], u().exSort, "xsort")}</div>`;
+  /** Block „Wetten“ für die Detailanalyse eines anstehenden Spiels (nur mit Spielplan-Eintrag). */
+  function gameBets(g) {
+    if (!g || !g.ts) return ""; const key = keyOf(g); const X = data(); const r = X.rowOf.get(key);
+    if (!r) return `<section class="sect" id="s-bets">${fold("Wetten", `<p class="hint">Für dieses Spiel gibt es keine bewerteten Märkte (schon angepfiffen oder nicht im Spielplan der Experten-Suche).</p>`, { id: "xbets" })}</section>`;
+    const { c, body } = gameBetsList(key); const tag = `${c.g} grün · ${c.y} gelb · ${c.r} rot`;
+    return `<section class="sect" id="s-bets">${fold("Wetten", `${sortBar()}${body}${betsHint(g.sp)}`, { id: "xbets", open: true, tag })}</section>`;
+  }
   function viewSpiele() {
     const X = data(); const U = u(); const keys = [...new Set(X.all.map((t) => t.key))].filter((k) => { const r = X.rowOf.get(k); return r && inRange(r.g); });
     keys.sort((a, b) => (X.rowOf.get(a).g.ts < X.rowOf.get(b).g.ts ? -1 : 1)); const pm = U.exMini ? 1 : E.EXPERT.pMax;
-    const cards = keys.map((k) => { const r = X.rowOf.get(k); const all = legsOfGame(k).filter((t) => t.p <= pm); const legs = sortLegs(all, U.exSort); const c = { g: 0, y: 0, r: 0 }; for (const t of legs) c[t.rating.t]++;
-      const n = U.exAll[k] ? legs.length : Math.min(8, legs.length); const best = legs[0]; const id = "xg-" + k.replace(/[^a-z0-9]/gi, "").slice(-40);
+    const cards = keys.map((k) => { const r = X.rowOf.get(k); const { c, best, body } = gameBetsList(k, { pMax: pm, sort: U.exSort }); const id = "xg-" + k.replace(/[^a-z0-9]/gi, "").slice(-40);
       return `<details class="fold xgame" data-fold="${esc(id)}" ${S.foldState[id] ? "open" : ""}><summary><span class="xgs"><small>${esc(S.model.fmtTs(r.g.ts) + " · " + S.model.compName(r.g.comp))}</small><b>${esc(gTitle(r.g))}</b><small>${best ? "Bestes Bein: " + esc(best.label) + " (" + pc(best.p) + ")" : "kein brauchbares Bein"}</small></span><span class="xcnt"><i class="dot g"></i>${c.g}<i class="dot y"></i>${c.y}<i class="dot r"></i>${c.r}</span></summary>
-        <div class="fold-body"><ol class="xlist">${legs.slice(0, n).map(legRow).join("")}</ol>${legs.length > n ? `<button class="btn" data-act="xall" data-v="${esc(k)}">Alle ${legs.length} Märkte zeigen</button>` : ""}<button class="btn primary" data-act="open" data-id="${r.g.id}">Analyse und Teamvergleich</button></div></details>`; });
+        <div class="fold-body">${body}<button class="btn primary" data-act="open" data-id="${r.g.id}">Analyse und Teamvergleich</button></div></details>`; });
     const bt = S.auto && S.auto.expertBt; const amp = (sp) => { const a = bt && bt[sp] && bt[sp].ampel; if (!a) return ""; const t = (k) => a[k] && a[k].test && a[k].test.n ? `${k === "solide" ? "grün" : k === "riskant" ? "gelb" : "rot"} ${P(a[k].test.hit, 0)} getroffen bei ${P(a[k].test.pm, 0)} vorhergesagt (n ${a[k].test.n.toLocaleString("de-DE")})` : null; const w = a.solide && a.solide.withOdds; const roiTxt = w && w.n >= 30 ? `; grün mit echter Quote: ROI ${SG(w.roi * 100, 1)} %${w.ci ? " (Intervall " + SG(w.ci[0] * 100, 1) + " bis " + SG(w.ci[1] * 100, 1) + " %)" : ""}, n ${w.n}` : ""; return `${sp === "fb" ? "Fußball" : "NFL"}: ${["solide", "riskant", "weg"].map(t).filter(Boolean).join(", ")}${roiTxt}`; };
     const lb = (sp) => { const b = bt && bt[sp] && bt[sp].loBands; const x = b && b.find((y) => y.lo === 0.7); return x && x.n ? `${sp === "fb" ? "Fußball" : "NFL"}: Beine mit unterer Spanne 70–80 % trafen zu ${P(x.hit, 1)} (n ${x.n.toLocaleString("de-DE")})` : ""; };
     const ev = [amp("fb"), amp("nfl")].filter(Boolean), ev2 = [lb("fb"), lb("nfl")].filter(Boolean);
@@ -180,7 +199,7 @@ export function createExpert(d) {
   function view(sub) { const body = sub === "spiele" ? viewSpiele() : sub === "value" ? viewValue() : sub === "schein" ? viewSchein() : sub === "zeugnis" ? viewZeugnis() : viewTipps(); return header("Tippexperte", "Sucht in allen anstehenden Spielen die stärksten Beine") + `<div class="stack">${d.subnav()}${body}</div>`; }
   async function act(a, b, v) {
     const U = u(); switch (a) {
-      case "xsp": U.exSp = v; break; case "xsort": U.exSort = v; break; case "xall": U.exAll[v] = true; { const id = "xg-" + v.replace(/[^a-z0-9]/gi, "").slice(-40); S.foldState[id] = true; } break; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
+      case "xsp": U.exSp = v; break; case "xsort": U.exSort = v; break; case "xall": U.exAll[v] = true; { const id = "xg-" + v.replace(/[^a-z0-9]/gi, "").slice(-40); S.foldState[id] = true; S.foldState.xbets = true; } break; case "xspiele": location.hash = "#/experte/spiele"; return true; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
       case "xadd": { const l = { key: b.dataset.k, id: b.dataset.m }; if (!slip().some((x) => x.key === l.key && x.id === l.id)) { slip().push(l); await save(); toast("Zum Schein hinzugefügt (" + slip().length + " Beine)"); } break; }
       case "xshare": { const legs = legsOfSlip().filter((l) => !l.gone); if (!legs.length) return true; const tot = Number(String(S.settings.exTotal || "").replace(",", ".")); const ev = E.slipEval(legs, { totalOdds: tot > 1 ? tot : undefined });
         const text = PL.slipText(legs, ev, gTitle, S.model.fmtTs); await shareSlip(text, v === "img"); return true; }
@@ -200,5 +219,5 @@ export function createExpert(d) {
   }
   /** Kurzinfo für Top-Tipps: Anzahl solider Tipps am gewählten Tag (bzw. allen Tagen). */
   function teaser() { try { const X = data(); const pr = resolved(); const s = E.safePicks(X.all.filter((t) => { const r = X.rowOf.get(t.key); return r && inPick(gDay(r.g), pr); }), { pMax: 1 / 1.2 }).filter((t) => t.rating.k === "solide"); return s.length; } catch (e) { return 0; } }
-  return { view, act, onChange, teaser, data };
+  return { view, act, onChange, teaser, data, gameBets };
 }

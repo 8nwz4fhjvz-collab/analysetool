@@ -440,6 +440,44 @@ test("Schein teilen: Text in die Zwischenablage (ohne Web Share), Bild als PNG",
   const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 5000 }), p.click('[data-act="xshare"][data-v="img"]')]); assert(/schein\.png/.test(dl.suggestedFilename()), "PNG");
   eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
+/* ---------- Analyse › Spiel: Wetten (1.7.1) ---------- */
+test("Analyse › Spiel: Wetten-Liste Fußball und NFL mit Ampel, Chance, lohnt ab, Begründung, + Schein – ohne Überlauf", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/analyse");
+  const ids = await p.evaluate(() => { const G = window.__app.S.model.GAMES; const today = window.__app.S.today;
+    const fb = G.find((g) => g.sp === "fb" && /^E0\|/.test(g.h) && /^E0\|/.test(g.a) && g.ts.slice(0, 10) >= today) || G.find((g) => g.sp === "fb" && g.ts.slice(0, 10) >= today);
+    const nfl = G.find((g) => g.sp === "nfl" && g.ts.slice(0, 10) >= today) || G.find((g) => g.sp === "nfl");
+    return { fb: fb && fb.id, nfl: nfl && nfl.id }; });
+  assert(ids.fb, "Fußballspiel"); await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, ids.fb);
+  await p.waitForSelector("details[data-fold=xbets] .xlist");
+  assert(await p.locator("details[data-fold=xbets]").evaluate((d) => d.open), "Wetten oben offen");
+  const t = await p.locator("details[data-fold=xbets]").textContent();
+  for (const re of [/Chance/, /fair/, /lohnt ab/, /kein Gewinnversprechen/, /grün „solide“/]) assert(re.test(t), "fehlt: " + re);
+  const n0 = await p.locator("details[data-fold=xbets] .xrow").count(); eq(n0, 8, "zuerst 8 Beine: " + n0);
+  const ord = await p.evaluate(() => [...document.querySelectorAll("details[data-fold=xbets] .xrow")].map((r) => (r.classList.contains("amp-g") ? 0 : r.classList.contains("amp-y") ? 1 : 2)));
+  assert(ord.every((v, i) => !i || v >= ord[i - 1]), "Ampel gut→schlecht " + ord);
+  assert(ord[0] === 0, "grüne Beine zuerst");
+  await p.locator('details[data-fold=xbets] [data-act="xall"]').click(); await p.waitForTimeout(250);
+  assert(await p.locator("details[data-fold=xbets]").evaluate((d) => d.open), "bleibt offen");
+  const t2 = await p.locator("details[data-fold=xbets]").textContent();
+  assert(/Ecken/.test(t2) && /Gelbe Karten/.test(t2) && /Halbzeit:/.test(t2), "Zusatzmärkte nach Aufklappen");
+  const all = await p.evaluate(() => [...document.querySelectorAll("details[data-fold=xbets] .xrow")].map((r) => (r.classList.contains("amp-g") ? 0 : r.classList.contains("amp-y") ? 1 : 2)));
+  assert(all.length > 30 && all.every((v, i) => !i || v >= all[i - 1]), "alle Märkte sortiert: " + all.length);
+  await p.locator('details[data-fold=xbets] [data-act="xadd"]').first().click();
+  await p.waitForFunction(() => [...document.querySelectorAll('details[data-fold=xbets] [data-act="xadd"]')].some((b) => b.disabled));
+  eq(await p.evaluate(() => (window.__app.S.settings.exSlip || []).length), 1, "im Schein");
+  const overFb = await p.evaluate(() => [...document.querySelectorAll("details[data-fold=xbets] .xrow, details[data-fold=xbets] summary")].filter((r) => r.scrollWidth > r.clientWidth + 1).length);
+  eq(overFb, 0, "Überlauf Fußball");
+  // NFL
+  assert(ids.nfl, "NFL-Spiel"); await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, ids.nfl);
+  await p.waitForSelector("details[data-fold=xbets] .xlist");
+  const tn = await p.locator("details[data-fold=xbets]").textContent();
+  assert(/Chance/.test(tn) && /lohnt ab/.test(tn) && /kein Gewinnversprechen/.test(tn) && /(Spread|Handicap|Total|Sieger|Über|Unter)/.test(tn), "NFL-Märkte: " + tn.slice(0, 240));
+  const ordN = await p.evaluate(() => [...document.querySelectorAll("details[data-fold=xbets] .xrow")].map((r) => (r.classList.contains("amp-g") ? 0 : r.classList.contains("amp-y") ? 1 : 2)));
+  assert(ordN.every((v, i) => !i || v >= ordN[i - 1]), "NFL Ampel " + ordN);
+  const overN = await p.evaluate(() => [...document.querySelectorAll("details[data-fold=xbets] .xrow, details[data-fold=xbets] summary")].filter((r) => r.scrollWidth > r.clientWidth + 1).length);
+  eq(overN, 0, "Überlauf NFL"); await noScroll(p, "Wetten NFL");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
 /* ---------- Fußball-Teamvergleich (1.7.0) ---------- */
 test("Fußball-Teamvergleich: Tabelle, Form, xG, Schüsse, Ecken, Karten, Halbzeit, Elo, Kontext, ehrlich „nicht verfügbar“ – ohne Überlauf", async () => {
   const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/analyse");

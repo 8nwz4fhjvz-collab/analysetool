@@ -12,7 +12,7 @@ import { createExpert } from "./expertui.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.7.0";
+const APP_VERSION = "1.7.1";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -222,6 +222,7 @@ function detailFb(g, hk, ak, cmp, withOdds) {
   <div class="pills">${pill(ampVal(edge))}${pill(warn.length ? (warn.some((w) => w.indexOf("kein Team-Rating") >= 0) ? { t: "r", l: "Team ohne Rating" } : { t: "y", l: "Datenhinweis" }) : { t: "g", l: "Daten ok" })}</div>
   <div class="metrics"><div class="metric"><b>${P(o[bi], 0)}</b><span>Modell-Tipp</span><small>${esc(names[bi] === "Remis" ? "Remis" : "Sieg " + (bi === 0 ? m.fbNm(hk) : m.fbNm(ak)))}</small></div><div class="metric"><b>${D(lam.lh + lam.la, 2)}</b><span>Erwartete Tore</span><small>${D(lam.lh, 1)} : ${D(lam.la, 1)}</small></div><div class="metric"><b>${P(pO(2.5), 0)}</b><span>Über 2,5</span><small>fair ${odd(pO(2.5))}</small></div><div class="metric"><b>${P(btts, 0)}</b><span>Beide treffen</span><small>fair ${odd(btts)}</small></div></div>
   <button class="btn primary" data-act="savePred">Prognose speichern</button></section>
+  ${X.gameBets(g)}
   ${fbCompare(g, hk, ak, { fkey, lam, gr0, gr, mk })}
   <section class="sect" id="s-mk"><h2>Märkte</h2><div class="scroll-x"><table class="t"><thead><tr><th>Markt</th><th class="r">Wahrsch.</th><th class="r">Faire Quote</th></tr></thead><tbody>${o.map((p, i) => `<tr><td>${names[i]}</td><td class="r">${P(p)}</td><td class="r">${odd(p)}</td></tr>`).join("")}${mrows.map((r) => `<tr><td>${r[0]}</td><td class="r">${P(r[1])}</td><td class="r">${odd(r[1])}</td></tr>`).join("")}</tbody></table></div>${mk ? `<p class="hint">Alle Märkte kommen aus einer Verteilung: Die Ergebnismatrix ist auf das gemischte 1X2 umgewichtet (Backtest: Über-2,5-Log-Loss 0,6871 → 0,6853).</p>` : ""}</section>
   ${mk ? `<section class="sect"><h2>Modell gegen Markt</h2><div class="scroll-x"><table class="t"><thead><tr><th></th><th class="r">Quote</th><th class="r">Markt</th><th class="r">Roh</th><th class="r">Mix</th><th class="r">Value</th></tr></thead><tbody>${[0, 1, 2].map((i) => { const v = o[i] * odds[i] - 1; return `<tr><td>${names[i]}</td><td class="r">${D(odds[i], 2)}</td><td class="r">${P(mk[i])}</td><td class="r">${P(o0[i])}</td><td class="r">${P(o[i])}</td><td class="r">${pill(ampVal(v))}</td></tr>`; }).join("")}</tbody></table></div><p class="hint">Markt = Quoten der Quelle, Marge proportional entfernt. Roh = reines Modell (Edge bis ${SG(Math.max(...o0.map((p, i) => p * odds[i] - 1)) * 100, 0)} %, ungeprüft). Mix = ${Math.round(C.FB_BLEND.w * 100)} % Modell + ${Math.round((1 - C.FB_BLEND.w) * 100)} % Markt: ${fbBlendTxt()} Value und Wahrscheinlichkeiten oben beruhen auf dem Mix.</p></section>` : ""}
@@ -269,6 +270,7 @@ function detailNfl(r) {
   <div class="metrics"><div class="metric"><b>${SG(-r.mg, 1)}</b><span>Fairer Spread (${esc(g.h)})</span><small>${g.mk !== null ? "Markt " + SG(g.mk, 1) + " · reines Modell " + SG(-r.mgRaw, 1) : "kein Markt"}</small></div><div class="metric"><b>${D(r.exp, 1)}</b><span>Total (Modell+Markt)</span><small>${g.tot !== null ? "Markt " + D(g.tot, 1) + " · reines Modell " + D(r.expRaw, 1) + " · Über " + P(pOver, 0) : "kein Markt-Total"}</small></div>
   ${cv ? `<div class="metric"><b>${P(cv[0], 0)}</b><span>${esc(g.h)} deckt ${SG(g.mk, 1)}</span><small>Push ${P(cv[1], 0)} · ${esc(g.a)} deckt ${P(cv[2], 0)}</small></div>` : ""}<div class="metric"><b>${r.edge === null ? "–" : SG(r.edge * 100, 1) + " %"}</b><span>Beste Edge${r.edgeRaw ? " (gedeckelt)" : ""}</span><small>${esc(r.eLab || "keine Linie")}${r.edgeRaw ? " · gerechnet " + SG(r.edgeRaw * 100, 1) + " %" : ""}</small></div></div>
   <button class="btn primary" data-act="savePred">Prognose speichern</button></section>
+  ${X.gameBets(g)}
   <section class="sect" id="s-bars"><h2>Margenverteilung</h2><div class="cols">${bars.map((b) => `<div class="col ${b.k + sLine > 0 ? "w" : b.k + sLine < 0 ? "l" : "p"}" style="height:${((b.p / mx) * 100).toFixed(1)}%" title="${b.k}"></div>`).join("")}</div><div class="axis"><span>${esc(an)} +24</span><span>0</span><span>${esc(hn)} +24</span></div>
   <div class="legend"><span><i class="c0" style="background:var(--accent)"></i>${esc(g.h)} deckt${g.mk !== null ? " " + SG(g.mk, 1) : ""}</span><span><i style="background:var(--teal)"></i>${esc(g.a)} deckt</span></div></section>
   ${nflCompare(g, r)}
