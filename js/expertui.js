@@ -16,7 +16,7 @@ export function createExpert(d) {
   }
   function fbRanks() { const by = {}; for (const [k, t] of Object.entries(S.model.FB_TM)) (by[t.lg] = by[t.lg] || []).push([k, t]); const out = {};
     for (const arr of Object.values(by)) { const att = arr.slice().sort((x, y) => y[1].a - x[1].a), def = arr.slice().sort((x, y) => x[1].d - y[1].d); att.forEach(([k], i) => { out[k] = { att: i + 1, n: arr.length }; }); def.forEach(([k], i) => { out[k].def = i + 1; }); } return out; }
-  const u = () => S.ui; const ui0 = { exSp: "alle", exOdds: "1.2", exSolid: false, exSort: "sicher", exMini: false, exAll: {}, exN: 20, exG: "", exT: "sieger", exS: "h", exL: "", exO: "", zSp: "alle", zTier: "alle", zRange: "alle", zHit: "alle", zN: 30 }; for (const k in ui0) if (S.ui[k] === undefined) S.ui[k] = ui0[k];
+  const u = () => S.ui; const ui0 = { exSp: "alle", exOdds: "1.2", exSolid: false, exSort: "sicher", exMini: false, exAll: {}, exN: 20, exG: "", exT: "sieger", exS: "h", exL: "", exO: "", exBand: "safe", exJBand: "alle", zSp: "alle", zBand: "alle", zTier: "alle", zRange: "alle", zHit: "alle", zN: 30 }; for (const k in ui0) if (S.ui[k] === undefined) S.ui[k] = ui0[k];
   const daysOf = () => gameDays();
   const resolved = () => pickResolved(daysOf());
   const inRange = (g) => inPick(gDay(g), resolved()) && (u().exSp === "alle" || g.sp === u().exSp);
@@ -45,19 +45,29 @@ export function createExpert(d) {
   const honest = () => { const bt = S.auto && S.auto.expertBt; const fbv = bt && bt.fb && bt.fb.value && bt.fb.value["0.03"]; const lb = S.auto && S.auto.learn && S.auto.learn.backtest && S.auto.learn.backtest.overall;
     return `<div class="callout warn xhonest"><b>Ehrlich gesagt:</b> Das Tool schlägt den Markt laut Backtest bisher nicht${lb ? ` (Fußball-Value-Wetten ${SG(lb.roi * 100, 1).replace("-", "−")} % ROI, ${lb.n.toLocaleString("de-DE")} Wetten)` : fbv ? ` (Fußball, Edge ≥ 3 %: ${SG(fbv.test.roi * 100, 1).replace("-", "−")} % ROI)` : ""}. „Sichere Tipps“ treffen oft, sind wegen der Buchmachermarge aber kein Gewinnrezept. „Heute kein guter Tipp“ ist eine gültige Antwort.</div>`; };
   const dateBar = () => { const days = daysOf(); const counts = {}; const X = data();
-    for (const t of E.safePicks(X.all.filter((tip) => { const r = X.rowOf.get(tip.key); return r && (u().exSp === "alle" || r.g.sp === u().exSp); }), { pMax: pMax() })) { if (u().exSolid && t.rating.k !== "solide") continue; const r = X.rowOf.get(t.key); const day = gDay(r.g); counts[day] = (counts[day] || 0) + 1; }
+    const pool = X.all.filter((tip) => { const r = X.rowOf.get(tip.key); return r && (u().exSp === "alle" || r.g.sp === u().exSp); });
+    const list = u().exBand && u().exBand !== "safe" ? (E.bandPicks(pool)[u().exBand] || []) : E.safePicks(pool, { pMax: pMax() }).filter((t) => !u().exSolid || t.rating.k === "solide");
+    for (const t of list) { const r = X.rowOf.get(t.key); const day = gDay(r.g); counts[day] = (counts[day] || 0) + 1; }
     return datePicker({ days, counts, inputId: "x-pdate" }); };
   const filters = () => `${dateBar()}${seg([["alle", "Fußball + NFL"], ["fb", "Fußball"], ["nfl", "NFL"]], u().exSp, "xsp")}`;
+  const bandSeg = (val, act) => seg([["safe", "Sicher"], ["mid", "Mittel"], ["high", "Hoch"], ["lotto", "Lotto"], ...(act === "xjband" ? [["alle", "Alle"]] : [])], val, act);
+  const bandHint = (b) => { const B = E.BAND_OF[b]; if (!B) return ""; return `<div class="callout warn"><b>Höhere Quoten, mehr Schwankung.</b> Die Ampel gilt hier relativ zum Markt, nicht zur 80-%-Schwelle der sicheren Tipps: grün „im Markt“ heißt, die Modellchance liegt mindestens auf der demarginierten Marktchance (und ohne Warnung) – kein Trefferversprechen und kein belegter Vorteil. ${esc(B.hint)}. Große Quoten treffen seltener; schon wenige Fehlschläge wiegen die Treffer auf.</div>`; };
   const pMax = () => Math.min(E.EXPERT.pMax, 1 / Number(u().exOdds || 1.2));
   const safeList = () => { const X = data(); const all = X.all.filter((t) => { const r = X.rowOf.get(t.key); return r && inRange(r.g); }); let s = E.safePicks(all, { pMax: pMax() }); if (u().exSolid) s = s.filter((t) => t.rating.k === "solide"); return { s, nGames: new Set(all.map((t) => t.key)).size, nMk: all.length }; };
+  const bandList = (b) => { const X = data(); const all = X.all.filter((t) => { const r = X.rowOf.get(t.key); return r && inRange(r.g); }); const s = (E.bandPicks(all)[b] || []).map((t) => ({ ...t, rating: t.bandRating || t.rating })); return { s, nGames: new Set(all.map((t) => t.key)).size, nMk: all.length }; };
 
   function viewTipps() {
-    const { s, nGames, nMk } = safeList(); const shown = s.slice(0, u().exN); const solid = s.filter((t) => t.rating.k === "solide").length;
+    const band = u().exBand || "safe"; const isSafe = band === "safe"; const { s, nGames, nMk } = isSafe ? safeList() : bandList(band); const shown = s.slice(0, u().exN); const solid = s.filter((t) => t.rating.k === "solide").length;
+    const B = E.BAND_OF[band]; const title = isSafe ? `Sichere Tipps (${shown.length} von ${s.length})` : `${B.l}-Quoten (${B.hint}, ${shown.length} von ${s.length})`;
+    const intro = isSafe ? `${nGames} Spiele und ${nMk.toLocaleString("de-DE")} Märkte durchsucht; je Spiel das Bein mit der höchsten unteren Spanne. Wahrscheinlichkeiten marktgemischt (Fußball 10 % Modell, NFL-Spread 20 %, Total 10 %), Spanne = reines Modell bis Markt ± 2 pp. ${solid} davon „solide“ (untere Spanne ≥ 70 %, ohne Warnung).`
+      : `${nGames} Spiele und ${nMk.toLocaleString("de-DE")} Märkte durchsucht; je Spiel das Bein in diesem Band mit dem höchsten Edge (Modellchance × Buchmacherquote). Nur mit echter Buchmacherquote, ohne harte Warnung. ${solid} davon „im Markt“ (Modellchance mindestens auf der demarginierten Marktchance).`;
+    const empty = isSafe ? `Mit den aktuellen Filtern erfüllt kein Bein die Mindestquote und die Sicherheitsregeln. Das ist eine ehrliche Antwort, kein Fehler.` : `Kein Bein mit echter Buchmacherquote in diesem Band ${resolved().all ? "in diesem Zeitraum" : resolved().day === S.today ? "heute" : "an diesem Tag"}.`;
     return `<div class="stack">${honest()}${filters()}
-    <div><div class="hint" style="margin-bottom:6px">Quote je Bein mindestens (fair)</div>${seg([["1.1", "1,10"], ["1.2", "1,20"], ["1.35", "1,35"], ["1.5", "1,50"]], u().exOdds, "xodds")}</div>
-    <label class="check"><input id="x-solid" type="checkbox" ${u().exSolid ? "checked" : ""}>nur „solide“</label>
-    <section class="sect"><h2>Sichere Tipps (${shown.length} von ${s.length})</h2><div class="hint">${nGames} Spiele und ${nMk.toLocaleString("de-DE")} Märkte durchsucht; je Spiel das Bein mit der höchsten unteren Spanne. Wahrscheinlichkeiten marktgemischt (Fußball 10 % Modell, NFL-Spread 20 %, Total 10 %), Spanne = reines Modell bis Markt ± 2 pp. ${solid} davon „solide“ (untere Spanne ≥ 70 %, ohne Warnung).</div>
-    ${shown.length ? `<div class="cards">${shown.map((t, i) => tipCard(t, i)).join("")}</div>${s.length > shown.length ? `<button class="btn" data-act="xmore">Mehr anzeigen</button>` : ""}` : `<div class="empty"><b>${resolved().all ? "Kein guter Tipp in diesem Zeitraum." : resolved().day === S.today ? "Heute kein guter Tipp." : "Kein guter Tipp am " + dayName(resolved().day) + "."}</b><div>Mit den aktuellen Filtern erfüllt kein Bein die Mindestquote und die Sicherheitsregeln. Das ist eine ehrliche Antwort, kein Fehler.</div></div>`}</section>
+    ${bandSeg(band, "xband")}
+    ${isSafe ? `<div><div class="hint" style="margin-bottom:6px">Quote je Bein mindestens (fair)</div>${seg([["1.1", "1,10"], ["1.2", "1,20"], ["1.35", "1,35"], ["1.5", "1,50"]], u().exOdds, "xodds")}</div>
+    <label class="check"><input id="x-solid" type="checkbox" ${u().exSolid ? "checked" : ""}>nur „solide“</label>` : bandHint(band)}
+    <section class="sect"><h2>${esc(title)}</h2><div class="hint">${intro}</div>
+    ${shown.length ? `<div class="cards">${shown.map((t, i) => tipCard(t, i)).join("")}</div>${s.length > shown.length ? `<button class="btn" data-act="xmore">Mehr anzeigen</button>` : ""}` : `<div class="empty"><b>${resolved().all ? "Kein guter Tipp in diesem Zeitraum." : resolved().day === S.today ? "Heute kein guter Tipp." : "Kein guter Tipp am " + dayName(resolved().day) + "."}</b><div>${empty}</div></div>`}</section>
     ${fold("So liest du einen Tipp", `<div class="hint"><b>Fair-Quote</b> = 1 / Wahrscheinlichkeit. <b>Lohnt ab</b> = 1 / untere Spanne: Erst ab dieser Buchmacherquote hat das Bein auch im vorsichtigen Fall keinen Nachteil. <b>Solide</b>: untere Spanne ≥ 70 % und keine Warnung (Backtest über alle Märkte, Testzeitraum: grüne Beine trafen im Fußball zu 85,6 % bei 85,7 % vorhergesagt, n 61.736, in der NFL zu 78,2 % bei 78,2 %, n 6.022). <b>Riskant</b>: Warnung oder unsichere Spanne. <b>Finger weg</b>: untere Spanne unter 50 % oder harte Warnung (z. B. Stamm-QB fällt wahrscheinlich aus, Team ohne Rating).</div>`)}${rgHint()}</div>`;
   }
   /* ---------- Je Spiel: alle bewerteten Märkte, Ampel, sortierbar ---------- */
@@ -72,6 +82,14 @@ export function createExpert(d) {
     return XM.extraLegs({ key, D: X.cells.get(key), th: sameLg ? th : null, ta: sameLg ? ta : null, L, nm: nmOf(r.g), rate: E.rate, band: E.EXPERT.bandC }).map(withBook(r));
   }
   function legsOfGame(key) { const X = data(); const r = X.rowOf.get(key); if (!r) return []; return [...(X.byKey.get(key) || []), ...extraOf(r, key)]; }
+  const jBandPrice = (t) => E.priceOf(t) || t.fair;
+  function legsForBand(legs, band) {
+    if (!band || band === "alle") return legs;
+    if (band === "safe") return legs.filter((t) => { const o = jBandPrice(t); return o > 1 && o < 1.5; });
+    const priced = legs.map((t) => { const pr = jBandPrice(t); const implied = E.priceOf(t) ? E.impliedOf(t.id, Object.fromEntries(legs.map((x) => [x.id, E.priceOf(x)]).filter((x) => x[1]))) : null;
+      return { ...t, band: E.bandOf(pr), implied, bandRating: E.rateBand(t, implied) }; });
+    return priced.filter((t) => t.band === band).map((t) => ({ ...t, rating: t.bandRating || t.rating }));
+  }
   function legRow(t) {
     const inSlip = !t.extra && slip().some((l) => l.key === t.key && l.id === t.id); const why = t.extra ? t.why : whyOf(t);
     return `<li class="xrow amp-${t.rating.t}"><div class="xrh"><i class="dot ${t.rating.t}" aria-hidden="true"></i><b>${esc(t.label)}</b><span class="xrl">${esc(t.rating.l)}</span></div>
@@ -81,8 +99,9 @@ export function createExpert(d) {
   }
   /** Gemeinsame Wettenliste eines Spiels (Experte › Je Spiel und Analyse › Spiel). Von gut nach schlecht, Ampel, Begründung, „+ Schein“. */
   function gameBetsList(key, o = {}) {
-    const pm = o.pMax !== undefined ? o.pMax : (u().exMini ? 1 : E.EXPERT.pMax);
-    const legs = sortLegs(legsOfGame(key).filter((t) => t.p <= pm), o.sort || u().exSort);
+    const band = o.band !== undefined ? o.band : (u().exJBand || "alle");
+    const pm = o.pMax !== undefined ? o.pMax : ((band === "alle" || band === "safe") && !u().exMini ? E.EXPERT.pMax : 1);
+    const legs = sortLegs(legsForBand(legsOfGame(key).filter((t) => t.p <= pm), band), o.sort || u().exSort);
     const c = { g: 0, y: 0, r: 0 }; for (const t of legs) c[t.rating.t]++;
     const n = (u().exAll[key] || o.all) ? legs.length : Math.min(o.n || 8, legs.length);
     const body = legs.length
@@ -97,7 +116,7 @@ export function createExpert(d) {
     if (!g || !g.ts) return ""; const key = keyOf(g); const X = data(); const r = X.rowOf.get(key);
     if (!r) return `<section class="sect" id="s-bets">${fold("Wetten", `<p class="hint">Für dieses Spiel gibt es keine bewerteten Märkte (schon angepfiffen oder nicht im Spielplan der Experten-Suche).</p>`, { id: "xbets" })}</section>`;
     const { c, body } = gameBetsList(key); const tag = `${c.g} grün · ${c.y} gelb · ${c.r} rot`;
-    return `<section class="sect" id="s-bets">${fold("Wetten", `${sortBar()}${body}${betsHint(g.sp)}`, { id: "xbets", open: true, tag })}</section>`;
+    return `<section class="sect" id="s-bets">${fold("Wetten", `<div class="hint" style="margin-bottom:6px">Quotenband</div>${bandSeg(u().exJBand || "alle", "xjband")}${u().exJBand && u().exJBand !== "alle" && u().exJBand !== "safe" ? bandHint(u().exJBand) : ""}${sortBar()}${body}${betsHint(g.sp)}`, { id: "xbets", open: true, tag })}</section>`;
   }
   function viewSpiele() {
     const X = data(); const U = u(); const keys = [...new Set(X.all.map((t) => t.key))].filter((k) => { const r = X.rowOf.get(k); return r && inRange(r.g); });
@@ -109,9 +128,11 @@ export function createExpert(d) {
     const lb = (sp) => { const b = bt && bt[sp] && bt[sp].loBands; const x = b && b.find((y) => y.lo === 0.7); return x && x.n ? `${sp === "fb" ? "Fußball" : "NFL"}: Beine mit unterer Spanne 70–80 % trafen zu ${P(x.hit, 1)} (n ${x.n.toLocaleString("de-DE")})` : ""; };
     const ev = [amp("fb"), amp("nfl")].filter(Boolean), ev2 = [lb("fb"), lb("nfl")].filter(Boolean);
     return `<div class="stack">${honest()}${filters()}
+    <div><div class="hint" style="margin-bottom:6px">Quotenband</div>${bandSeg(U.exJBand || "alle", "xjband")}</div>
+    ${U.exJBand && U.exJBand !== "alle" && U.exJBand !== "safe" ? bandHint(U.exJBand) : ""}
     <div><div class="hint" style="margin-bottom:6px">Sortieren innerhalb der Ampel</div>${seg([["sicher", "Sicherheit"], ["quote", "Quote"], ["ev", "Erwartungswert"]], U.exSort, "xsort")}</div>
     <label class="check"><input id="x-mini" type="checkbox" ${U.exMini ? "checked" : ""}>auch Mini-Quoten (fair unter 1,08)</label>
-    <section class="sect"><h2>Alle Wetten je Spiel (${keys.length} Spiele)</h2><div class="hint">Je Spiel alle bewerteten Märkte, von gut nach schlecht: grün „solide“, gelb „riskant“, rot „Finger weg“. Fußball zusätzlich Ecken, Gelbe Karten und Halbzeit (nur Fair-Quote, im Backtest kalibriert). Antippen klappt ein Spiel auf.</div>
+    <section class="sect"><h2>${(U.exJBand && U.exJBand !== "alle" && E.BAND_OF[U.exJBand]) ? E.BAND_OF[U.exJBand].l + "-Quoten je Spiel" : U.exJBand === "safe" ? "Sichere Mini-Quoten je Spiel" : "Alle Wetten je Spiel"} (${keys.length} Spiele)</h2><div class="hint">Je Spiel die Märkte des gewählten Bands, von gut nach schlecht. ${U.exJBand && U.exJBand !== "alle" && U.exJBand !== "safe" ? "Ampel relativ zum Markt (grün = Modellchance ≥ demarginierte Marktchance)." : "Grün „solide“, gelb „riskant“, rot „Finger weg“ (untere Spanne, 70-%-Schwelle)."} Fußball zusätzlich Ecken, Gelbe Karten und Halbzeit (nicht kombinierbar). Antippen klappt ein Spiel auf.</div>
     ${cards.length ? cards.join("") : `<div class="empty"><b>Keine Spiele mit diesen Filtern.</b><div>Anderen Tag oder „Alle“ wählen.</div></div>`}</section>
     ${fold("Ampel: Schwellen und Beleg", `<div class="hint"><b>Grün (solide)</b>: untere Spanne ≥ ${Math.round(E.EXPERT.safeMin * 100)} % und keine Warnung. <b>Gelb (riskant)</b>: untere Spanne ${Math.round(E.EXPERT.riskMin * 100)}–${Math.round(E.EXPERT.safeMin * 100)} % oder eine Warnung (dünne Daten, keine Quote, Modellabweichung, QB-Status unklar …). <b>Rot (Finger weg)</b>: untere Spanne unter ${Math.round(E.EXPERT.riskMin * 100)} % oder harte Warnung. Die Spanne reicht vom vorsichtigsten bis zum optimistischsten Wert aus Mix, reinem Modell und Markt, plus ${Math.round(E.EXPERT.bandC * 100)} pp Sicherheitszuschlag.</div>
       ${ev.length ? `<div class="hint"><b>Backtest über alle Märkte (Testzeitraum):</b> ${esc(ev.join(" · "))}. ${esc(ev2.join(" · "))}. Die Ampel sagt also, wie oft ein Bein trifft – nicht, dass es sich lohnt: Für grüne Beine gibt es kaum echte Quoten im Backtest, ein Vorteil ist nicht belegt; mit der üblichen Buchmachermarge (ca. 5 %) bleibt der Erwartungswert meist knapp negativ.</div>` : ""}
@@ -213,12 +234,12 @@ export function createExpert(d) {
   function viewZeugnis() {
     const rp = E.report((S.auto && S.auto.predlog) || []); const bt = S.auto && S.auto.expertBt; const U = u();
     const line = (lab, a) => (a && a.n ? `<tr><td>${esc(lab)}</td><td class="r">${a.n}</td><td class="r">${pc(a.hit)}</td><td class="r">${pc(a.pm)}</td><td class="r">${D(a.brier, 3)}</td></tr>` : "");
-    const live = rp.all.n ? `<table class="t"><thead><tr><th>Tipps</th><th class="r">n</th><th class="r">Treffer</th><th class="r">erwartet</th><th class="r">Brier</th></tr></thead><tbody>${line("alle", rp.all)}${line("sicher: solide", rp.solide)}${line("sicher: riskant", rp.riskant)}${line("Value", rp.value)}${line("Fußball", rp.fb)}${line("NFL", rp.nfl)}</tbody></table>
-      <div class="hint">Log-Loss ${D(rp.all.ll, 3)}; Trefferquote 90-%-Intervall ${pr(rp.all.wl[0], rp.all.wl[1])}. ${rp.all.nBets ? `Papierwetten mit Quote (1 Einheit je Tipp${rp.all.assumed ? ", NFL mit angenommener Standardquote 1,91" : ""}): ${rp.all.nBets}, ROI ${SG(rp.all.roi * 100, 1)} %.` : "Noch keine abgerechneten Tipps mit Buchmacherquote (ROI erst dann)."} ${rp.combo3.n ? `Tages-3er (die drei sichersten soliden Tipps je Tag): ${rp.combo3.n} Tage, getroffen ${pc(rp.combo3.hit)}, erwartet ${pc(rp.combo3.pm)}.` : ""}${rp.all.n < 50 ? " <b>Noch wenige Tipps – das Zeugnis ist erst ab etwa 50–100 abgerechneten Tipps aussagekräftig.</b>" : ""}</div>`
+    const live = rp.all.n ? `<table class="t"><thead><tr><th>Tipps</th><th class="r">n</th><th class="r">Treffer</th><th class="r">erwartet</th><th class="r">Brier</th></tr></thead><tbody>${line("alle", rp.all)}${line("sicher: solide", rp.solide)}${line("sicher: riskant", rp.riskant)}${line("Value", rp.value)}${line("Mittel 1,50–2,20", rp.mid)}${line("Hoch 2,20–4,00", rp.high)}${line("Lotto ab 4,00", rp.lotto)}${line("Fußball", rp.fb)}${line("NFL", rp.nfl)}</tbody></table>
+      <div class="hint">Log-Loss ${D(rp.all.ll, 3)}; Trefferquote 90-%-Intervall ${pr(rp.all.wl[0], rp.all.wl[1])}. ${rp.all.nBets ? `Papierwetten mit Quote (1 Einheit je Tipp${rp.all.assumed ? ", NFL mit angenommener Standardquote 1,91" : ""}): ${rp.all.nBets}, ROI ${SG(rp.all.roi * 100, 1)} %.` : "Noch keine abgerechneten Tipps mit Buchmacherquote (ROI erst dann)."} ${["mid","high","lotto"].filter((id) => rp[id] && rp[id].n).map((id) => { const a = rp[id], B = E.BAND_OF[id]; return `${B.l}: n ${a.n}, Treffer ${pc(a.hit)} (erwartet ${pc(a.pm)})${a.nBets ? ", ROI " + SG(a.roi * 100, 1) + " % (" + a.nBets + " mit Quote)" : ", noch ohne Quote"}`; }).join(" · ")}${["mid","high","lotto"].some((id) => rp[id] && rp[id].n) ? ". " : ""}${rp.combo3.n ? `Tages-3er (die drei sichersten soliden Tipps je Tag): ${rp.combo3.n} Tage, getroffen ${pc(rp.combo3.hit)}, erwartet ${pc(rp.combo3.pm)}.` : ""}${rp.all.n < 50 ? " <b>Noch wenige Tipps – das Zeugnis ist erst ab etwa 50–100 abgerechneten Tipps aussagekräftig.</b>" : ""}</div>`
       : `<div class="empty"><b>Noch keine abgerechneten Tipps.</b><div>Die Pipeline protokolliert ab Version 1.6.0 vor jedem Anstoß den sicheren Tipp je Spiel (und Value-Tipps, falls je belegt) und rechnet nach dem Spiel automatisch ab. ${rp.open ? rp.open + " Tipps warten auf ihr Ergebnis." : ""}</div></div>`;
-    const shown = E.filterTips(rp.rows || [], { sp: U.zSp, tier: U.zTier, range: U.zRange, hit: U.zHit }, S.today);
-    const openF = E.filterTips(rp.openRows || [], { sp: U.zSp, tier: U.zTier, range: U.zRange }, S.today);
-    const voidF = E.filterTips(rp.voided || [], { sp: U.zSp, tier: U.zTier, range: U.zRange }, S.today);
+    const shown = E.filterTips(rp.rows || [], { sp: U.zSp, tier: U.zTier, range: U.zRange, hit: U.zHit, band: U.zBand }, S.today);
+    const openF = E.filterTips(rp.openRows || [], { sp: U.zSp, tier: U.zTier, range: U.zRange, band: U.zBand }, S.today);
+    const voidF = E.filterTips(rp.voided || [], { sp: U.zSp, tier: U.zTier, range: U.zRange, band: U.zBand }, S.today);
     const sm = E.reportAgg(shown);
     const nShow = Math.min(U.zN || 30, shown.length);
     const sum = sm.n ? `<div class="metrics zsum" data-zn="${sm.n}"><div class="metric"><b>${sm.n}</b><span>Tipps</span></div><div class="metric"><b>${pc(sm.hit)}</b><span>Treffer</span></div><div class="metric"><b>${pc(sm.pm)}</b><span>erwartet</span></div><div class="metric"><b>${sm.nBets ? SG(sm.roi * 100, 1) + " %" : "–"}</b><span>ROI</span><small>${sm.nBets ? sm.nBets + " mit Quote" : "keine Quote"}</small></div></div>
@@ -229,6 +250,7 @@ export function createExpert(d) {
     const zFilters = `<div class="zfilt">
       ${seg([["alle", "Fußball + NFL"], ["fb", "Fußball"], ["nfl", "NFL"]], U.zSp, "zsp")}
       ${seg([["alle", "alle Ampeln"], ["solide", "solide"], ["riskant", "riskant"], ["value", "Value"]], U.zTier, "ztier")}
+      ${seg([["alle", "alle Bänder"], ["safe", "Sicher"], ["mid", "Mittel"], ["high", "Hoch"], ["lotto", "Lotto"]], U.zBand || "alle", "zband")}
       ${seg([["heute", "Heute"], ["7", "7 Tage"], ["alle", "Alle"]], U.zRange, "zrange")}
       ${seg([["alle", "alle Ausgänge"], ["treffer", "Treffer"], ["fehlschlag", "Fehlschlag"]], U.zHit, "zhit")}
     </div>`;
@@ -236,14 +258,14 @@ export function createExpert(d) {
       ${zFilters}${sum}${shown.length ? list : ""}${openFold}${voidFold}</div>`;
     const btSect = (sp, lab) => { const b = bt && bt[sp]; if (!b) return ""; const tr = b.safe12 ? b.safe12.solide : b.safe.tiers && b.safe.tiers["0.7"]; const v = b.value && b.value["0.03"];
       return `<h3 class="xh3">${esc(lab)}</h3><table class="t"><thead><tr><th>vorhergesagt</th><th class="r">n</th><th class="r">Ø vorh.</th><th class="r">getroffen</th></tr></thead><tbody>${b.calib.mix.map((x) => `<tr><td>${Math.round(x.lo * 100)}–${Math.round(x.hi * 100)} %</td><td class="r">${x.n.toLocaleString("de-DE")}</td><td class="r">${P(x.pm, 1)}</td><td class="r">${P(x.hit, 1)}</td></tr>`).join("")}</tbody></table>
-      <div class="hint">${b.games.toLocaleString("de-DE")} Spiele, ${b.legs.toLocaleString("de-DE")} bewertete Märkte. Kalibrierfehler gemischt ${P(b.calib.errMix, 1)} gegen reines Modell ${P(b.calib.errPure, 1)}. ${tr ? `Sichere Tipps (solide${b.safe12 ? ", Fair-Quote ab 1,20" : ""}, Testzeitraum): ${tr.test.n.toLocaleString("de-DE")}, getroffen ${P(tr.test.hit, 1)} bei ${P(tr.test.pm, 1)} vorhergesagt.` : ""} ${v ? `Value (Edge ≥ 3 %, echte Quoten): Training ${SG(v.train.roi * 100, 1)} %, Test ${SG(v.test.roi * 100, 1)} % ROI → kein belegter Value.` : ""}</div>`; };
+      <div class="hint">${b.games.toLocaleString("de-DE")} Spiele, ${b.legs.toLocaleString("de-DE")} bewertete Märkte. Kalibrierfehler gemischt ${P(b.calib.errMix, 1)} gegen reines Modell ${P(b.calib.errPure, 1)}. ${tr ? `Sichere Tipps (solide${b.safe12 ? ", Fair-Quote ab 1,20" : ""}, Testzeitraum): ${tr.test.n.toLocaleString("de-DE")}, getroffen ${P(tr.test.hit, 1)} bei ${P(tr.test.pm, 1)} vorhergesagt.` : ""} ${v ? `Value (Edge ≥ 3 %, echte Quoten): Training ${SG(v.train.roi * 100, 1)} %, Test ${SG(v.test.roi * 100, 1)} % ROI → kein belegter Value.` : ""}${b.bands ? " " + ["mid","high","lotto"].filter((id) => b.bands[id] && b.bands[id].test && b.bands[id].test.n).map((id) => { const x = b.bands[id], B = E.BAND_OF[id]; const tes = x.test, ro = x.testOdds; return `${B.l}: Test n ${tes.n}, getroffen ${P(tes.hit, 1)} bei ${P(tes.pm, 1)} vorhergesagt${ro && ro.n ? ", ROI " + SG(ro.roi * 100, 1) + " % (n " + ro.n + ")" : ""}`; }).join(" · ") + ". Höhere Quoten schwanken stark; ein Vorteil ist nicht belegt." : ""}</div>`; };
     return `<div class="stack">${honest()}<section class="sect"><h2>Zeugnis: echte Tipps (Papierwetten)</h2>${live}${detail}</section>
     <section class="sect"><h2>Zeugnis: Backtest</h2>${bt ? `<div class="hint">Gleiche Bewertungslogik auf vergangenen Spielen (Walk-forward; NFL vereinfacht ohne Wetter/QB/EPA). Stand ${esc(new Date(bt.generatedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }))}.</div>${btSect("fb", "Fußball")}${btSect("nfl", "NFL")}` : `<div class="hint">Backtest-Daten fehlen (data/expert_bt.json).</div>`}</section>${rgHint()}</div>`;
   }
   function view(sub) { const body = sub === "spiele" ? viewSpiele() : sub === "value" ? viewValue() : sub === "schein" ? viewSchein() : sub === "zeugnis" ? viewZeugnis() : viewTipps(); return header("Tippexperte", "Sucht in allen anstehenden Spielen die stärksten Beine") + `<div class="stack">${d.subnav()}${body}</div>`; }
   async function act(a, b, v) {
     const U = u(); switch (a) {
-      case "zsp": U.zSp = v; break; case "ztier": U.zTier = v; break; case "zrange": U.zRange = v; break; case "zhit": U.zHit = v; break; case "zmore": U.zN = Math.max(U.zN || 30, (E.report((S.auto && S.auto.predlog) || []).rows || []).length); break; case "xsp": U.exSp = v; break; case "xsort": U.exSort = v; break; case "xall": U.exAll[v] = true; { const id = "xg-" + v.replace(/[^a-z0-9]/gi, "").slice(-40); S.foldState[id] = true; S.foldState.xbets = true; } break; case "xspiele": location.hash = "#/experte/spiele"; return true; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
+      case "xband": U.exBand = v; U.exN = 20; break; case "xjband": U.exJBand = v; break; case "zband": U.zBand = v; break; case "zsp": U.zSp = v; break; case "ztier": U.zTier = v; break; case "zrange": U.zRange = v; break; case "zhit": U.zHit = v; break; case "zmore": U.zN = Math.max(U.zN || 30, (E.report((S.auto && S.auto.predlog) || []).rows || []).length); break; case "xsp": U.exSp = v; break; case "xsort": U.exSort = v; break; case "xall": U.exAll[v] = true; { const id = "xg-" + v.replace(/[^a-z0-9]/gi, "").slice(-40); S.foldState[id] = true; S.foldState.xbets = true; } break; case "xspiele": location.hash = "#/experte/spiele"; return true; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
       case "xadd": { const l = { key: b.dataset.k, id: b.dataset.m }; if (!slip().some((x) => x.key === l.key && x.id === l.id)) { slip().push(l); await save(); toast("Zum Schein hinzugefügt (" + slip().length + " Beine)"); } break; }
       case "xshare": { const legs = legsOfSlip().filter((l) => !l.gone); if (!legs.length) return true; const tot = Number(String(S.settings.exTotal || "").replace(",", ".")); const ev = E.slipEval(legs, { totalOdds: tot > 1 ? tot : undefined });
         const text = PL.slipText(legs, ev, gTitle, S.model.fmtTs); await shareSlip(text, v === "img"); return true; }

@@ -59,6 +59,10 @@ const base = C.makeHooks({ factors: { fb: {}, nfl: {} }, inputs: {}, cal: calSta
 const hooks = { fb: base.fb, nfl: (g, m, t, x) => { cap[C.nflKey(g)] = { m, t: t + C.nflTeamAdj(x) }; return base.nfl(g, m, t, x); }, post: base.post };
 const model = M.createModel(data, undefined, hooks); model.NFL_WX_ = snap.NFL_WX;
 const rows = model.topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
+for (const g of model.GAMES) { const k = g.ts + "|" + g.h + "|" + g.a;
+  if (g.sp === "fb" && auto.fb && auto.fb[k] && auto.fb[k].odds) g.oddsMeta = auto.fb[k].odds;
+  else if (g.sp === "nfl" && auto.nfl && auto.nfl[k] && auto.nfl[k].odds) g.oddsMeta = auto.nfl[k].odds; }
+
 const oddsSrc = (g) => inj.src[g.ts + "|" + g.h + "|" + g.a] || "football-data";
 const cands = C.buildCandidates(rows.filter((r) => r.g.ts.slice(0, 10) >= TODAY), { model, autoFx, inputs: {}, factorsOn: true, cap, oddsSrc, nflAutoOf: (g) => C.nflAuto(g, wxOf(g)) });
 const byKey = new Map(preds.map((p) => [p.key || p.id, p])); let nNew = 0, nUpd = 0;
@@ -68,7 +72,8 @@ for (const c of cands) { const ex = byKey.get(c.key); const rec = C.autoLogUpdat
   const X = E.analyzeAll(rows, { today: TODAY, notStarted: (g) => A.berlinToUtc(g.ts).getTime() > NOW.getTime(), keyOf: (g) => (g.sp === "fb" ? C.fbKey(g) : C.nflKey(g)), nm, qbOf: (g) => { const a = autoFx[C.nflKey(g)]; return g.sp === "nfl" && a && a.qb ? a.qb : null; }, nOf: (g) => (g.sp === "fb" ? Math.min(model.fbTeam(g.h).g || 0, model.fbTeam(g.a).g || 0) : null) });
   const safe = E.safePicks(X.all, { pMax: 1 / E.EXPERT.logMinOdds }), val = E.valuePicks(X.all); let nx = 0;
   for (const [key, tips] of X.byKey) { const rec = byKey.get(key); if (!rec) continue; const lt = E.logTips(tips, safe, val); if (!lt.length) { delete rec.ex; continue; } rec.ex = { at: NOW.toISOString(), v: 1, tips: lt }; nx++; }
-  log(`Tippexperte: ${X.byKey.size} Spiele bewertet, ${nx} Tipps protokolliert (${safe.filter((t) => t.rating.k === "solide").length} solide)`); }
+  const nBand = (m) => [...byKey.values()].reduce((n, p) => n + ((p.ex && p.ex.tips || []).filter((t) => t.m === m).length), 0);
+  log(`Tippexperte: ${X.byKey.size} Spiele bewertet, ${nx} mit protokollierten Tipps (${safe.filter((t) => t.rating.k === "solide").length} solide, Mittel ${nBand("mid")}, Hoch ${nBand("high")}, Lotto ${nBand("lotto")})`); }
 preds = [...byKey.values()];
 /* ---------- 2) Abgleich mit Ergebnissen ---------- */
 const ch = C.reconcile(preds, results, NOW.toISOString());

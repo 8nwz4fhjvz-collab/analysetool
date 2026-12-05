@@ -15,6 +15,65 @@ export const EXPERT = {
   margin: 0.05, marginSgp: 0.12, // typische Buchmachermarge je Bein; Same-Game-Builder meist deutlich mehr
   nfl: { sdM: 13.5, sdT: 13, std: 1.909 },
 };
+/** Quotenbänder für höhere als die sicheren Mini-Quoten. Grenzen inkl. unten, exkl. oben. „short“ (unter 1,50) bleibt bei den sicheren Tipps. */
+export const BANDS = [
+  { id: "mid", l: "Mittel", lo: 1.5, hi: 2.2, hint: "Quote 1,50–2,20" },
+  { id: "high", l: "Hoch", lo: 2.2, hi: 4, hint: "Quote 2,20–4,00" },
+  { id: "lotto", l: "Lotto", lo: 4, hi: Infinity, hint: "Quote ab 4,00" },
+];
+export const BAND_OF = Object.fromEntries(BANDS.map((b) => [b.id, b]));
+export function bandOf(o) { const x = +o; if (!(x >= 1.5)) return null; return x < 2.2 ? "mid" : x < 4 ? "high" : "lotto"; }
+/** Echte Buchmacherquote eines Beins (Bestpreis, sonst Ø); angenommene 1,91 und fehlende Preise zählen nicht. */
+export function priceOf(t) { if (!t || t.assumed) return null; const o = t.best > 1 ? t.best : t.odds; return o > 1 ? +o : null; }
+/** Alle Ausgänge desselben Marktes (fürs Demarginieren). */
+export function marketSiblings(id) {
+  const p = String(id).split(":");
+  switch (p[0]) {
+    case "1x2": return ["1x2:0", "1x2:1", "1x2:2"];
+    case "dc": return ["dc:1X", "dc:X2", "dc:12"];
+    case "ml": return ["ml:h", "ml:a"];
+    case "btts": return ["btts:y", "btts:n"];
+    case "ou": return ["ou:" + p[1] + ":o", "ou:" + p[1] + ":u"];
+    case "tt": return ["tt:" + p[1] + ":" + p[2] + ":o", "tt:" + p[1] + ":" + p[2] + ":u"];
+    case "ah": return ["ah:h:" + p[2], "ah:a:" + (-p[2])];
+    default: return [id];
+  }
+}
+/** Marktchance nach proportionalem Demarginieren, wenn alle Seiten einen Preis haben; sonst 1/Quote (mit Marge, strenger). */
+export function impliedOf(id, priceById) {
+  const sibs = marketSiblings(id); const os = sibs.map((s) => priceById[s]);
+  if (sibs.length >= 2 && os.every((x) => x > 1)) { const p = M.devigProp(os); return p[sibs.indexOf(id)]; }
+  const o = priceById[id]; return o > 1 ? 1 / o : null;
+}
+/** Ampel in einem Quotenband: relativ zum Markt, nicht zur 70-/80-%-Schwelle der sicheren Tipps. Grün = Modellchance ≥ demarginierte Marktchance und keine Warnung. */
+export function rateBand(t, implied) {
+  const hard = t && t.warn && t.warn.hard && t.warn.hard.length > 0; const soft = t && t.warn && t.warn.soft && t.warn.soft.length > 0;
+  if (hard) return { k: "weg", l: "Finger weg", t: "r" };
+  if (!(implied > 0) || !t) return { k: "riskant", l: "unter Markt", t: "y" };
+  if (t.p + 1e-12 >= implied && !soft) return { k: "solide", l: "im Markt", t: "g" };
+  return { k: "riskant", l: "unter Markt", t: "y" };
+}
+const skipBand = (t) => !t || t.extra || t.assumed || /^(co|yc|ht)/.test(t.id || "") || (t.warn && t.warn.hard && t.warn.hard.length);
+/** Je Spiel und Band das Bein mit dem höchsten Edge (p·Quote − 1), bei Gleichstand der höheren Modellchance. Nur mit echter Buchmacherquote, ohne harte Warnung, ohne Zusatzmärkte (Ecken/Karten/Halbzeit). */
+export function bandPicks(all, o = {}) {
+  const want = o.band; const by = { mid: new Map(), high: new Map(), lotto: new Map() };
+  const groups = new Map(); for (const t of all || []) { if (!t || !t.key) continue; (groups.get(t.key) || groups.set(t.key, []).get(t.key)).push(t); }
+  for (const [, list] of groups) {
+    const priceById = {}; for (const t of list) { const pr = priceOf(t); if (pr) priceById[t.id] = pr; }
+    const scored = [];
+    for (const t of list) {
+      if (skipBand(t)) continue; const pr = priceOf(t); const b = bandOf(pr); if (!b) continue;
+      const implied = impliedOf(t.id, priceById); const edge = pr * t.p - 1; const bandRating = rateBand(t, implied);
+      scored.push({ ...t, band: b, implied, edge, odds: t.odds || pr, bandRating, price: pr });
+    }
+    for (const b of Object.keys(by)) { const cand = scored.filter((t) => t.band === b); if (!cand.length) continue;
+      cand.sort((a, c) => (c.edge - a.edge) || (c.p - a.p) || (c.lo - a.lo)); by[b].set(cand[0].key, cand[0]); }
+  }
+  const sort = (xs) => xs.sort((a, b) => (b.edge - a.edge) || (b.p - a.p));
+  const out = { mid: sort([...by.mid.values()]), high: sort([...by.high.values()]), lotto: sort([...by.lotto.values()]) };
+  if (want && out[want]) return out[want];
+  return out;
+}
 
 /* ============================ Märkte ============================ */
 /** Markt-ID → Abrechnung auf das Endergebnis (Heim hg, Gast ag). 1 = gewonnen, 0 = verloren, 0.5 = halb (Linie genau getroffen bei Teilpunkten), null = Einsatz zurück.
@@ -251,9 +310,12 @@ export function suggestSlips(safe, allByKey = new Map(), cellsByKey = new Map(),
 /* ============================ Protokoll und Zeugnis ============================ */
 /** Tipps eines Spiels fürs Protokoll (kompakt). */
 export function logTips(all, safe, val) {
-  const s = safe.find((t) => t.key === (all[0] && all[0].key)); const tips = [];
-  if (s) tips.push({ m: "safe", id: s.id, p: r4(s.p), lo: r4(s.lo), hi: r4(s.hi), r: s.rating.k, o: s.odds || null, oa: s.assumed || undefined, os: s.oddsSrc || undefined });
-  for (const v of val.picks.filter((t) => t.key === (all[0] && all[0].key)).slice(0, 1)) tips.push({ m: "value", id: v.id, p: r4(v.p), lo: r4(v.lo), hi: r4(v.hi), r: v.rating.k, o: v.odds, oa: v.assumed || undefined, os: v.oddsSrc || undefined });
+  const key = all[0] && all[0].key; const tips = []; const seen = new Set();
+  const push = (m, t, extra) => { if (!t || seen.has(t.id)) return; seen.add(t.id);
+    tips.push({ m, id: t.id, p: r4(t.p), lo: r4(t.lo), hi: r4(t.hi), r: (extra && extra.r) || (t.bandRating && t.bandRating.k) || t.rating.k, o: (t.price || t.odds) || null, oa: t.assumed || undefined, os: t.oddsSrc || t.bestSrc || undefined, ip: extra && extra.ip != null ? r4(extra.ip) : (t.implied != null ? r4(t.implied) : undefined) }); };
+  const s = (safe || []).find((t) => t.key === key); if (s) push("safe", s);
+  for (const v of (val && val.picks || []).filter((t) => t.key === key).slice(0, 1)) push("value", v);
+  const bp = bandPicks(all); for (const b of BANDS) { const t = (bp[b.id] || []).find((x) => x.key === key) || (bp[b.id] || [])[0]; if (t && t.key === key) push(b.id, t, { r: t.bandRating.k, ip: t.implied }); }
   return tips;
 }
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
@@ -299,10 +361,11 @@ export function dayShift(day, n) {
 }
 /** Filter der Tippliste. o: {sp, tier, range, hit}; today = Berliner Kalendertag. Range: heute | 7 | alle. Tier: alle | solide | riskant | value (wie die Aggregattabelle: solide/riskant nur aus sicheren Tipps). */
 export function filterTips(rows, o = {}, today) {
-  const sp = o.sp || "alle", tier = o.tier || "alle", range = o.range || "alle", hit = o.hit || "alle";
+  const sp = o.sp || "alle", tier = o.tier || "alle", range = o.range || "alle", hit = o.hit || "alle", band = o.band || "alle";
   const from = range === "7" && today ? dayShift(today, -6) : null;
   return (rows || []).filter((r) => {
     if (sp !== "alle" && r.sp !== sp) return false;
+    if (band !== "alle" && r.m !== band) return false;
     if (tier === "value" && r.m !== "value") return false;
     if ((tier === "solide" || tier === "riskant") && (r.m !== "safe" || r.r !== tier)) return false;
     if (range === "heute" && r.day !== today) return false;
@@ -326,7 +389,7 @@ export function report(preds) {
   // Tages-3er: die drei sichersten (höchste untere Bandgrenze) „soliden“ Tipps eines Tages als virtuelle Kombi
   const byDay = {}; for (const r of safe.filter((x) => x.r === "solide")) (byDay[r.day] = byDay[r.day] || []).push(r);
   const combos = Object.values(byDay).filter((a) => a.length >= 3).map((a) => { const c = a.sort((x, y) => y.lo - x.lo).slice(0, 3); return { p: c.reduce((s, x) => s * x.p, 1), y: c.every((x) => x.y === 1) ? 1 : 0 }; });
-  return { all: reportAgg(rows), safe: reportAgg(safe), solide: reportAgg(safe.filter((r) => r.r === "solide")), riskant: reportAgg(safe.filter((r) => r.r === "riskant")), value: reportAgg(val), fb: reportAgg(rows.filter((r) => r.sp === "fb")), nfl: reportAgg(rows.filter((r) => r.sp === "nfl")), combo3: { n: combos.length, hit: combos.length ? combos.reduce((a, c) => a + c.y, 0) / combos.length : null, pm: combos.length ? combos.reduce((a, c) => a + c.p, 0) / combos.length : null }, open: (preds || []).filter(predOpen).length, rows, openRows: open, voided };
+  return { all: reportAgg(rows), safe: reportAgg(safe), solide: reportAgg(safe.filter((r) => r.r === "solide")), riskant: reportAgg(safe.filter((r) => r.r === "riskant")), value: reportAgg(val), mid: reportAgg(rows.filter((r) => r.m === "mid")), high: reportAgg(rows.filter((r) => r.m === "high")), lotto: reportAgg(rows.filter((r) => r.m === "lotto")), fb: reportAgg(rows.filter((r) => r.sp === "fb")), nfl: reportAgg(rows.filter((r) => r.sp === "nfl")), combo3: { n: combos.length, hit: combos.length ? combos.reduce((a, c) => a + c.y, 0) / combos.length : null, pm: combos.length ? combos.reduce((a, c) => a + c.p, 0) / combos.length : null }, open: (preds || []).filter(predOpen).length, rows, openRows: open, voided };
 }
 /** Kalibrierung je 10-%-Klasse: [{lo, hi, n, pm, hit}] */
 export function calibBins(rows, edges = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0001]) {

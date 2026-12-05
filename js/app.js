@@ -13,7 +13,7 @@ import { createExpert } from "./expertui.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.7.4";
+const APP_VERSION = "1.7.5";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */

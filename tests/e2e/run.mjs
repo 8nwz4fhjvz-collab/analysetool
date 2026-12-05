@@ -713,6 +713,54 @@ test("Zeugnis: einzelne abgerechnete Tipps unter der Tabelle, Filter, Kennzahlen
   eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
 
+/* ---------- Höhere Quoten / Bänder (1.7.5) ---------- */
+test("Experte: Bänder Mittel/Hoch/Lotto in Tipps, Je Spiel und Analyse; Ampel-Hinweis; kein Überlauf", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/experte/tipps"); await p.click('.chip[data-v="all"]').catch(() => {}); await p.waitForSelector(".xtip, h2");
+  assert(await p.locator('[data-act="xband"][data-v="mid"]').count(), "Tab Mittel"); assert(await p.locator('[data-act="xband"][data-v="high"]').count(), "Tab Hoch"); assert(await p.locator('[data-act="xband"][data-v="lotto"]').count(), "Tab Lotto");
+  await p.click('[data-act="xband"][data-v="mid"]'); await p.waitForTimeout(250);
+  const t = await p.locator("#app").innerText(); assert(/Mittel-Quoten|Quote 1,50/.test(t) && /mehr Schwankung|Höhere Quoten/.test(t), "Mittel-Ansicht: " + t.slice(0, 300));
+  assert(/im Markt|demarginierten Marktchance|keine Quelle|Kein Bein|Buchmacher/.test(t), "Inhalt oder ehrliche Leere");
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf Tipps");
+  await p.click('[data-act="xband"][data-v="lotto"]'); await p.waitForTimeout(200);
+  assert(/Lotto|ab 4/.test(await p.locator("#app").innerText()), "Lotto-Ansicht");
+  // Je Spiel: Standard „Alle“ unverändert, Filter Mittel
+  await p.evaluate(() => { location.hash = "#/experte/spiele"; }); await p.waitForSelector(".xgame"); await p.click('.chip[data-v="all"]').catch(() => {}); await p.waitForSelector(".xgame");
+  assert(await p.locator('[data-act="xjband"][data-v="alle"]').count(), "Je Spiel Band Alle");
+  const idx = await p.evaluate(() => [...document.querySelectorAll(".xgame")].findIndex((d) => /Premier League/.test(d.querySelector("summary").textContent)));
+  assert(idx >= 0, "PL-Spiel"); const g = p.locator(".xgame").nth(idx); await g.locator("summary").click(); await p.waitForTimeout(150);
+  const nAlle = await g.locator(".xrow").count(); assert(nAlle === 8, "Standard 8 Beine: " + nAlle);
+  await p.click('[data-act="xjband"][data-v="mid"]'); await p.waitForTimeout(250);
+  assert(/relativ zum Markt|mehr Schwankung|Mittel/.test(await p.locator("#app").innerText()), "Je Spiel Mittel-Hinweis");
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf Je Spiel");
+  // Analyse › Wetten
+  await p.evaluate(() => { location.hash = "#/tipps"; }); await p.waitForSelector("article.card[data-gid]"); await p.locator('article.card[data-gid] [data-act="open"]').first().click(); await p.waitForSelector("#s-bets");
+  assert(await p.locator('#s-bets [data-act="xjband"][data-v="high"]').count(), "Analyse-Bandfilter");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Zeugnis: Bänder in der Tabelle und im Listenfilter, mit Kennzahlen", async () => {
+  const pl = { generatedAt: "2026-12-02T18:00:00.000Z", preds: [
+    { key: "a", sp: "fb", ts: "2026-12-02 15:30", hn: "Alpha", an: "Beta", comp: "BL1", hg: 2, ag: 0, result: "2:0", ex: { tips: [
+      { m: "safe", id: "dc:1X", p: 0.8, lo: 0.75, hi: 0.85, r: "solide", o: null },
+      { m: "mid", id: "ou:2.5:o", p: 0.52, lo: 0.48, hi: 0.56, r: "solide", o: 1.85, os: "Unibet" },
+      { m: "high", id: "1x2:2", p: 0.28, lo: 0.24, hi: 0.32, r: "riskant", o: 3.1, os: "Bovada" }
+    ] } },
+    { key: "b", sp: "fb", ts: "2026-12-02 18:30", hn: "Gamma", an: "Delta", hg: 0, ag: 1, result: "0:1", ex: { tips: [
+      { m: "mid", id: "1x2:2", p: 0.5, lo: 0.46, hi: 0.55, r: "solide", o: 1.9, os: "Unibet" },
+      { m: "lotto", id: "1x2:1", p: 0.18, lo: 0.15, hi: 0.22, r: "riskant", o: 5.5, os: "Unibet" }
+    ] } }
+  ] };
+  const ctx = await newCtx({ auto: true, predlog: pl }); const p = await open(ctx, AU, "#/experte/zeugnis"); await p.waitForSelector(".zsum");
+  const t = await p.locator("#app").innerText();
+  assert(/Mittel 1,50/.test(t) && /Hoch 2,20/.test(t) && /Lotto ab 4/.test(t), "Tabellenzeilen " + t.slice(0, 500));
+  await p.click('[data-act="zband"][data-v="mid"]'); await p.waitForTimeout(200);
+  eq(await p.locator(".zsum").getAttribute("data-zn"), "2", "Filter Mittel n=2");
+  const mid = await p.locator(".zdone").innerText(); assert(/Über 2,5|Sieg Delta|1,85|1,90/.test(mid), "Mittel-Liste: " + mid);
+  await p.click('[data-act="zband"][data-v="lotto"]'); await p.waitForTimeout(150);
+  eq(await p.locator(".zsum").getAttribute("data-zn"), "1", "Filter Lotto");
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+
 ({ srv, url: BASE } = await serve(0));
 let fail = 0, skip = 0;
 for (const t of results) { if (only && !t.name.includes(only)) continue; const s = Date.now(); try { const r = await t.fn(); if (r === "skip") { skip++; console.log(`SKIP ${t.name}`); } else console.log(`PASS ${t.name} (${((Date.now() - s) / 1000).toFixed(1)} s)`); } catch (e) { fail++; console.log(`FAIL ${t.name}\n     ${String(e.message).split("\n")[0]}`); } }

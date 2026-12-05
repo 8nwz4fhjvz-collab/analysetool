@@ -37,3 +37,6 @@ Neue freie Quelle Unibet (Kambi-API, ohne Login) mit 1X2, BTTS, DC, Über/Unter,
 
 ## 1.7.4 – Einzelne Tipps im Zeugnis (05.12.2026): FERTIG
 Experte › Zeugnis: unter der Aggregattabelle die Liste der abgerechneten Tipps (predlog ex.tips) mit Anstoß, Spiel, Markt, Ampel, Chance, Buchmacherquote, Ergebnis, ✓/✗ und Gewinn/Verlust in Einheiten. Filter Sport/Ampel/Zeitraum/Treffer, Kennzahlen der Teilmenge wie die Tabelle, offene Tipps eingeklappt, Pushes/n.V. getrennt. Tests Unit + E2E (iPhone 390 px).
+
+## 1.7.5 – Höhere Quoten Mittel/Hoch/Lotto (05.12.2026): FERTIG
+Experte: Quotenbänder Mittel 1,50–2,20, Hoch 2,20–4,00, Lotto ab 4,00; je Spiel das Bein mit dem höchsten Edge bei echter Buchmacherquote. Ampel relativ zum Markt (grün = Modellchance ≥ demarginierte Marktchance, ohne Warnung), klarer Hinweis auf Schwankung. Tabs in Tipps, Je Spiel, Analyse › Wetten. Pipeline loggt und rechnet die Band-Tipps ab. Zeugnis: Kennzahlen und Filter je Band, Backtest an Schlusskursen. Tests Unit + E2E, SW v1.7.5.

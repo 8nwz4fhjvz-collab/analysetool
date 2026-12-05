@@ -148,3 +148,45 @@ test("listTips: Abrechnung wie report, Push und n.V.-Markt draußen, neueste zue
   assert.equal(E.filterTips(L.settled, { tier: "value" }, "2026-12-08").length, 1);
   assert.equal(E.dayShift("2026-12-08", -6), "2026-12-02");
 });
+
+/* ---------- Quotenbänder (1.7.5) ---------- */
+test("bandOf/priceOf: Grenzen 1,50 / 2,20 / 4,00, angenommene Preise zählen nicht", () => {
+  assert.equal(E.bandOf(1.49), null); assert.equal(E.bandOf(1.5), "mid"); assert.equal(E.bandOf(2.19), "mid");
+  assert.equal(E.bandOf(2.2), "high"); assert.equal(E.bandOf(3.99), "high"); assert.equal(E.bandOf(4), "lotto"); assert.equal(E.bandOf(12), "lotto");
+  assert.equal(E.priceOf({ odds: 1.8 }), 1.8); assert.equal(E.priceOf({ odds: 1.8, best: 1.95 }), 1.95);
+  assert.equal(E.priceOf({ odds: 1.91, assumed: true }), null); assert.equal(E.priceOf({ odds: null }), null);
+});
+test("impliedOf: Demarginieren wenn alle Seiten da, sonst 1/Quote", () => {
+  const p1 = E.impliedOf("1x2:2", { "1x2:0": 2, "1x2:1": 3.5, "1x2:2": 4 });
+  const raw = [1/2, 1/3.5, 1/4], s = raw.reduce((a, b) => a + b, 0);
+  near(p1, raw[2] / s, 1e-12);
+  near(E.impliedOf("ou:2.5:o", { "ou:2.5:o": 1.9, "ou:2.5:u": 1.9 }), 0.5, 1e-12);
+  near(E.impliedOf("btts:y", { "btts:y": 2 }), 0.5, 1e-12);
+});
+test("rateBand: grün nur wenn Modell ≥ Markt und keine Warnung; nicht die 70-%-Schwelle", () => {
+  const g = E.rateBand({ p: 0.48, warn: { hard: [], soft: [] } }, 0.45); assert.equal(g.k, "solide"); assert.equal(g.l, "im Markt");
+  const y = E.rateBand({ p: 0.40, warn: { hard: [], soft: [] } }, 0.45); assert.equal(y.k, "riskant"); assert.equal(y.l, "unter Markt");
+  const s = E.rateBand({ p: 0.55, warn: { hard: [], soft: ["dünn"] } }, 0.45); assert.equal(s.k, "riskant");
+  const r = E.rateBand({ p: 0.8, warn: { hard: ["kein Rating"], soft: [] } }, 0.4); assert.equal(r.k, "weg");
+});
+test("bandPicks: je Spiel und Band das Bein mit dem höchsten Edge, ohne Warnung/Annahme/Zusatzmarkt", () => {
+  const ev = [
+    { key: "g1", id: "1x2:0", p: 0.55, lo: 0.5, hi: 0.6, odds: 1.7, rating: { k: "riskant" }, warn: { hard: [], soft: [] }, fam: "Sieger" },
+    { key: "g1", id: "1x2:2", p: 0.22, lo: 0.2, hi: 0.25, odds: 4.5, rating: { k: "weg" }, warn: { hard: [], soft: [] }, fam: "Sieger" }, // lotto, edge 4.5*0.22-1=-0.01
+    { key: "g1", id: "dc:12", p: 0.78, lo: 0.74, hi: 0.82, odds: 1.25, rating: { k: "solide" }, warn: { hard: [], soft: [] } }, // short, not a band
+    { key: "g1", id: "ou:2.5:o", p: 0.52, lo: 0.48, hi: 0.56, odds: 1.85, best: 1.9, rating: { k: "riskant" }, warn: { hard: [], soft: [] }, fam: "Über/Unter" }, // mid, edge 1.9*0.52-1=-0.012 vs 1.7*0.55-1=-0.065 → ou wins
+    { key: "g1", id: "co:9.5:o", p: 0.5, lo: 0.45, hi: 0.55, odds: 1.9, extra: true, warn: { hard: [], soft: [] } },
+    { key: "g1", id: "ah:h:-0.5", p: 0.48, lo: 0.44, hi: 0.52, odds: 1.91, assumed: true, warn: { hard: [], soft: [] } },
+    { key: "g1", id: "btts:n", p: 0.35, lo: 0.3, hi: 0.4, odds: 2.5, rating: { k: "weg" }, warn: { hard: ["kein Rating"], soft: [] } },
+    { key: "g2", id: "1x2:1", p: 0.28, lo: 0.25, hi: 0.32, odds: 3.6, oddsSrc: "Unibet", rating: { k: "riskant" }, warn: { hard: [], soft: [] } },
+  ];
+  const bp = E.bandPicks(ev);
+  assert.equal(bp.mid.length, 1); assert.equal(bp.mid[0].id, "ou:2.5:o"); assert.equal(bp.mid[0].key, "g1");
+  assert.equal(bp.high.length, 1); assert.equal(bp.high[0].id, "1x2:1"); assert.equal(bp.high[0].key, "g2");
+  assert.equal(bp.lotto.length, 1); assert.equal(bp.lotto[0].id, "1x2:2");
+  assert.ok(!bp.mid.some((t) => t.id === "co:9.5:o" || t.assumed || t.id === "btts:n" || t.id === "dc:12"));
+  const mid = E.bandPicks(ev, { band: "mid" }); assert.equal(mid.length, 1); assert.equal(mid[0].id, "ou:2.5:o");
+  const g1 = ev.filter((t) => t.key === "g1"); const lt = E.logTips(g1, [{ ...g1.find((t) => t.id === "dc:12"), rating: { k: "solide" } }], { picks: [] });
+  const ms = lt.map((t) => t.m); assert.ok(ms.includes("safe") && ms.includes("mid") && ms.includes("lotto")); assert.ok(!ms.includes("high"));
+  const rec = lt.find((t) => t.m === "mid"); assert.equal(rec.id, "ou:2.5:o"); assert.equal(rec.o, 1.9); assert.ok(rec.ip > 0);
+});
