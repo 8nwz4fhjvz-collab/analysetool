@@ -84,7 +84,40 @@ export function fplImpact(bs, rated) {
 /* ---------- Quoten aus ESPN (DraftKings) ---------- */
 const amer = (s) => { const v = parseFloat(String(s).replace("+", "")); if (!isFinite(v) || v === 0) return null; return v > 0 ? 1 + v / 100 : 1 + 100 / Math.abs(v); };
 /** ESPN-Event -> [Heim, Remis, Gast] dezimal (aktueller Preis) oder null. */
-export function espnOdds(ev) { const o = ev.competitions && ev.competitions[0] && ev.competitions[0].odds && ev.competitions[0].odds[0]; if (!o || !o.moneyline) return null; const m = o.moneyline; const h = amer(m.home && (m.home.close || m.home.open) && (m.home.close || m.home.open).odds), d = amer(m.draw && (m.draw.close || m.draw.open) && (m.draw.close || m.draw.open).odds), a = amer(m.away && (m.away.close || m.away.open) && (m.away.close || m.away.open).odds); if (!h || !d || !a) return null; return [r2(h), r2(d), r2(a)]; }
+export function espnOdds(ev) {
+  const o = ev.competitions && ev.competitions[0] && ev.competitions[0].odds && ev.competitions[0].odds[0]; if (!o) return null;
+  const pick = (side) => { const s = o.moneyline && o.moneyline[side]; const v = s && (s.close || s.open) && (s.close || s.open).odds; return amer(v); };
+  let h = pick("home"), a = pick("away"), d = pick("draw");
+  if (!d && o.drawOdds && o.drawOdds.moneyLine) d = amer(o.drawOdds.moneyLine.close ?? o.drawOdds.moneyLine.open ?? o.drawOdds.moneyLine);
+  if (!h || !d || !a) return null; return [r2(h), r2(d), r2(a)];
+}
+export function validDec(x) { const v = +x; return isFinite(v) && v > 1 && v < 100 ? v : null; }
+/** Median dezimaler Quoten (ungerade: mittlerer Wert, gerade: Mittel der beiden mittleren). */
+export function medianOdds(xs) {
+  const a = xs.map(validDec).filter((x) => x !== null).sort((x, y) => x - y); if (!a.length) return null;
+  const n = a.length, m = n >> 1; return n % 2 ? a[m] : r2((a[m - 1] + a[m]) / 2);
+}
+export function bestOdds(xs) { const a = xs.map(validDec).filter((x) => x !== null); return a.length ? Math.max(...a) : null; }
+/**
+ * Mehrere 1X2-Quellen zu einer Modellquote mergen: Median je Ausgang, dazu beste Quote und Extramärkte (OU/AH).
+ * sources: [{ src, o:[h,d,a], ou?, ah? }]
+ */
+export function mergeFbOdds(sources) {
+  const list = (sources || []).filter((s) => s && s.o && s.o.length === 3 && s.o.every((x) => validDec(x)));
+  if (!list.length) return null;
+  const o = [0, 1, 2].map((i) => medianOdds(list.map((s) => s.o[i]))); if (o.some((x) => x == null)) return null;
+  const best = [0, 1, 2].map((i) => bestOdds(list.map((s) => s.o[i])));
+  const bestSrc = [0, 1, 2].map((i) => {
+    const want = best[i];
+    return [...new Set(list.filter((s) => Math.abs(validDec(s.o[i]) - want) < 1e-6).map((s) => s.src))];
+  });
+  const names = [...new Set(list.map((s) => s.src))];
+  const src = names.length === 1 ? names[0] : "Konsens (" + names.join(", ") + ")";
+  const ouS = list.find((s) => s.ou && validDec(s.ou.over) && validDec(s.ou.under) && isFinite(+s.ou.line));
+  const ahS = list.find((s) => s.ah && validDec(s.ah.home) && validDec(s.ah.away) && isFinite(+s.ah.line));
+  const wrap = (s, rec) => rec ? { ...rec, src: rec.src || s.src } : null;
+  return { o: o.map((x) => r2(x)), src, sources: list.map((s) => ({ src: s.src, o: s.o.map((x) => r2(+x)), ou: s.ou || null, ah: s.ah || null })), best: best.map((x) => r2(x)), bestSrc, ou: ouS ? wrap(ouS, ouS.ou) : null, ah: ahS ? wrap(ahS, ahS.ah) : null };
+}
 
 /* ---------- NFL ---------- */
 const QB_STATUS = [[/injured reserve|\bir\b|out|suspend/i, 1], [/doubtful/i, 0.75], [/questionable/i, 0.25], [/day-to-day/i, 0.15]];

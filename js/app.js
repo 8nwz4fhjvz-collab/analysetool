@@ -12,7 +12,7 @@ import { createExpert } from "./expertui.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.7.1";
+const APP_VERSION = "1.7.2";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -90,8 +90,9 @@ function rebuild() {
   if (lv && lv.fix) data.FB_FIX = lv.fix;
   if (lv && lv.nfl) { data.NFL_FIX = lv.nfl.fix; data.NFL_PRE = lv.nfl.pre; const keys = new Set(lv.nfl.fix.map((f) => f[0] + "|" + f[2])); const wx = {}; Object.keys(sn.NFL_WX).forEach((k) => { if (keys.has(k)) wx[k] = sn.NFL_WX[k]; }); data.NFL_WX = { ...wx, ...lv.nfl.wx }; if (lv.nfl.inj) data.NFL_INJ = lv.nfl.inj; }
   data.FB_FIX = LV.attachOdds(data.FB_FIX, sn.FB_FIX, S.ov);
-  { const inj = C.injectAutoOdds(data.FB_FIX, S.auto && S.auto.auto && S.auto.auto.fb); data.FB_FIX = inj.fix; S.oddsSrc = inj.src; for (const f of data.FB_FIX) { const k = f[0] + "|" + f[2] + "|" + f[3]; if (S.ov[f[1] + "|" + f[2] + "|" + f[3]]) S.oddsSrc[k] = "manuell"; } }
+  { const inj = C.injectAutoOdds(data.FB_FIX, S.auto && S.auto.auto && S.auto.auto.fb); data.FB_FIX = inj.fix; S.oddsSrc = inj.src; S.oddsMeta = inj.meta || {}; for (const f of data.FB_FIX) { const k = f[0] + "|" + f[2] + "|" + f[3]; if (S.ov[f[1] + "|" + f[2] + "|" + f[3]]) S.oddsSrc[k] = "manuell"; } }
   S.data = data; S.model = M.createModel(data, undefined, T.hooks()); S.model.NFL_WX_ = data.NFL_WX; S.snapInj = data.NFL_INJ; S.today = LV.berlinToday(); S.rows = null; S.rowsKey = ""; S.activeLive = lv;
+  { const nflA = S.auto && S.auto.auto && S.auto.auto.nfl; for (const g of S.model.GAMES) { const k = g.ts + "|" + g.h + "|" + g.a; if (g.sp === "fb") { if (S.oddsMeta[k]) g.oddsMeta = S.oddsMeta[k]; if (S.oddsSrc[k]) g.oddsSrc = S.oddsSrc[k]; } else if (nflA && nflA[k] && nflA[k].odds) g.oddsMeta = nflA[k].odds; } }
   const days = gameDays(); if (!S.ui.day || (days.length && !days.includes(S.ui.day) && S.ui.day < S.today)) S.ui.day = days.includes(S.today) ? S.today : days[0] || S.today;
 }
 function topRows(L = 2.5) { const k = String(L); if (S.rows && S.rowsKey === k) return S.rows; S.rowsKey = k; S.rows = S.model.topRows(L, 1.9, 25, 13.5, 13, 45.2, true, true); return S.rows; }
@@ -205,6 +206,33 @@ function viewTipps() {
 
 /* ---------- Analyse ---------- */
 function setCur(o) { S.cur = o; }
+/** Quellen und beste Quote zu einem Spiel (Fußball 1X2 + OU/AH, NFL Preise). */
+function oddsSourcesHtml(g) {
+  if (!g) return "";
+  const k = g.ts + "|" + g.h + "|" + g.a; const m = g.oddsMeta || (S.oddsMeta && S.oddsMeta[k]);
+  const srcName = (m && m.src) || (S.oddsSrc && S.oddsSrc[k]) || "";
+  if (g.sp === "nfl") {
+    if (!m) return "";
+    const bits = [];
+    if (m.ml) bits.push("Moneyline " + esc(g.h) + " " + D(m.ml.home, 2) + " / " + esc(g.a) + " " + D(m.ml.away, 2));
+    if (m.spread) bits.push("Spread Heim " + SG(m.spread.line, 1) + ": " + D(m.spread.home, 2) + " / " + D(m.spread.away, 2));
+    if (m.tot) bits.push("Total " + D(m.tot.line, 1) + ": Über " + D(m.tot.over, 2) + " / Unter " + D(m.tot.under, 2));
+    return bits.length ? `<p class="hint">Buchmacher (${esc(m.src || "Bovada")}): ${bits.join(" · ")}.</p>` : "";
+  }
+  if (!m && !srcName) return "";
+  const names = ["Heim", "Remis", "Gast"]; let html = "";
+  if (m && m.sources && m.sources.length) {
+    html += `<div class="scroll-x"><table class="t"><thead><tr><th>Quelle</th>${names.map((n) => `<th class="r">${n}</th>`).join("")}</tr></thead><tbody>`;
+    for (const s of m.sources) html += `<tr><td>${esc(s.src)}</td>${s.o.map((x) => `<td class="r">${D(x, 2)}</td>`).join("")}</tr>`;
+    if (m.best && m.sources.length > 1) html += `<tr><td><b>Beste Quote</b></td>${m.best.map((x, i) => `<td class="r">${D(x, 2)}${m.bestSrc && m.bestSrc[i] && m.bestSrc[i].length ? `<div class="tiny muted">${esc(m.bestSrc[i].join(", "))}</div>` : ""}</td>`).join("")}</tr>`;
+    html += `</tbody></table></div>`;
+  }
+  const extra = [];
+  if (m && m.ou) extra.push("Über/Unter " + D(m.ou.line, 1) + ": " + D(m.ou.over, 2) + " / " + D(m.ou.under, 2) + " (" + (m.ou.src || "Bovada") + ")");
+  if (m && m.ah) extra.push("Handicap Heim " + SG(m.ah.line, 1) + ": " + D(m.ah.home, 2) + " / " + D(m.ah.away, 2) + " (" + (m.ah.src || "Bovada") + ")");
+  const multi = m && m.sources && m.sources.length > 1;
+  return html + `<p class="hint">Quelle der Modellquote: ${esc(srcName) || "unbekannt"}.${multi ? " Die Modellquote ist der Median über die Quellen (Marge wie bisher proportional entfernt). „Beste Quote“ ist der höchste Dezimalpreis je Ausgang." : ""} ${extra.join(". ")}</p>`;
+}
 function detailFb(g, hk, ak, cmp, withOdds) {
   const m = S.model; const lam0 = m.fbLam(hk, ak, cmp); const fkey = T.keyFb(g, hk, ak); const fe = T.fbEffect(fkey); const lam = fe ? { ...lam0, lh: lam0.lh * fe.fh, la: lam0.la * fe.fa } : lam0; const gr0 = M.grid(lam.lh, lam.la, lam.rho); const o0 = M.outcome(gr0);
   const odds = g && g.odds && g.odds.length === 3 ? g.odds : null; const mk = odds ? M.devigProp(odds) : null; const o = T.cal("fb", o0, mk); const gr = M.rescaleGrid(gr0, o); const pO = (l) => M.overP(gr, l); const btts = M.bttsP(gr);
@@ -225,10 +253,10 @@ function detailFb(g, hk, ak, cmp, withOdds) {
   ${X.gameBets(g)}
   ${fbCompare(g, hk, ak, { fkey, lam, gr0, gr, mk })}
   <section class="sect" id="s-mk"><h2>Märkte</h2><div class="scroll-x"><table class="t"><thead><tr><th>Markt</th><th class="r">Wahrsch.</th><th class="r">Faire Quote</th></tr></thead><tbody>${o.map((p, i) => `<tr><td>${names[i]}</td><td class="r">${P(p)}</td><td class="r">${odd(p)}</td></tr>`).join("")}${mrows.map((r) => `<tr><td>${r[0]}</td><td class="r">${P(r[1])}</td><td class="r">${odd(r[1])}</td></tr>`).join("")}</tbody></table></div>${mk ? `<p class="hint">Alle Märkte kommen aus einer Verteilung: Die Ergebnismatrix ist auf das gemischte 1X2 umgewichtet (Backtest: Über-2,5-Log-Loss 0,6871 → 0,6853).</p>` : ""}</section>
-  ${mk ? `<section class="sect"><h2>Modell gegen Markt</h2><div class="scroll-x"><table class="t"><thead><tr><th></th><th class="r">Quote</th><th class="r">Markt</th><th class="r">Roh</th><th class="r">Mix</th><th class="r">Value</th></tr></thead><tbody>${[0, 1, 2].map((i) => { const v = o[i] * odds[i] - 1; return `<tr><td>${names[i]}</td><td class="r">${D(odds[i], 2)}</td><td class="r">${P(mk[i])}</td><td class="r">${P(o0[i])}</td><td class="r">${P(o[i])}</td><td class="r">${pill(ampVal(v))}</td></tr>`; }).join("")}</tbody></table></div><p class="hint">Markt = Quoten der Quelle, Marge proportional entfernt. Roh = reines Modell (Edge bis ${SG(Math.max(...o0.map((p, i) => p * odds[i] - 1)) * 100, 0)} %, ungeprüft). Mix = ${Math.round(C.FB_BLEND.w * 100)} % Modell + ${Math.round((1 - C.FB_BLEND.w) * 100)} % Markt: ${fbBlendTxt()} Value und Wahrscheinlichkeiten oben beruhen auf dem Mix.</p></section>` : ""}
+  ${mk ? `<section class="sect"><h2>Modell gegen Markt</h2><div class="scroll-x"><table class="t"><thead><tr><th></th><th class="r">Quote</th><th class="r">Markt</th><th class="r">Roh</th><th class="r">Mix</th><th class="r">Value</th></tr></thead><tbody>${[0, 1, 2].map((i) => { const v = o[i] * odds[i] - 1; return `<tr><td>${names[i]}</td><td class="r">${D(odds[i], 2)}</td><td class="r">${P(mk[i])}</td><td class="r">${P(o0[i])}</td><td class="r">${P(o[i])}</td><td class="r">${pill(ampVal(v))}</td></tr>`; }).join("")}</tbody></table></div>${oddsSourcesHtml(g)}<p class="hint">Markt = Modellquote (Median der Quellen, sonst die einzige Quelle), Marge proportional entfernt. Roh = reines Modell (Edge bis ${SG(Math.max(...o0.map((p, i) => p * odds[i] - 1)) * 100, 0)} %, ungeprüft). Mix = ${Math.round(C.FB_BLEND.w * 100)} % Modell + ${Math.round((1 - C.FB_BLEND.w) * 100)} % Markt: ${fbBlendTxt()} Value und Wahrscheinlichkeiten oben beruhen auf dem Mix.</p></section>` : (g && (g.oddsMeta || (S.oddsSrc && S.oddsSrc[g.ts + "|" + g.h + "|" + g.a])) ? `<section class="sect"><h2>Buchmacherquoten</h2>${oddsSourcesHtml(g)}</section>` : "")}
   ${T.heatFold(gr)}
   ${T.fbExtras({ key: fkey, hn: m.fbNm(hk), an: m.fbNm(ak), gr, lam })}
-  ${ov ? fold("Eigene Quoten eintragen", `<div class="fgrid">${field("Heim", `<input id="o1" inputmode="decimal" value="${ov[0]}" placeholder="z. B. 2,10">`)}${field("Remis", `<input id="o2" inputmode="decimal" value="${ov[1]}" placeholder="3,40">`)}${field("Gast", `<input id="o3" inputmode="decimal" value="${ov[2]}" placeholder="3,60">`)}</div><div class="row"><button class="btn primary grow" data-act="saveOdds">Quoten speichern</button><button class="btn grow" data-act="clearOdds">Entfernen</button></div><p class="hint">Gespeichert auf dem Gerät. Football-data.co.uk lässt sich nicht live abrufen; Quoten kommen aus dem Snapshot, einem CSV-Import (Mehr › Daten & Live) oder von dir.</p>`, { id: "odds" }) : ""}
+  ${ov ? fold("Eigene Quoten eintragen", `<div class="fgrid">${field("Heim", `<input id="o1" inputmode="decimal" value="${ov[0]}" placeholder="z. B. 2,10">`)}${field("Remis", `<input id="o2" inputmode="decimal" value="${ov[1]}" placeholder="3,40">`)}${field("Gast", `<input id="o3" inputmode="decimal" value="${ov[2]}" placeholder="3,60">`)}</div><div class="row"><button class="btn primary grow" data-act="saveOdds">Quoten speichern</button><button class="btn grow" data-act="clearOdds">Entfernen</button></div><p class="hint">Gespeichert auf dem Gerät. Quoten kommen automatisch aus football-data.co.uk, ESPN/DraftKings und Bovada (Pipeline). Eigene Werte hier überschreiben das jeweilige Spiel auf dem Gerät.</p>`, { id: "odds" }) : ""}
   ${fold("Modell und Hinweise", `<p>${esc(lam.info)}</p>${warn.length ? `<ul>${warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`, { id: "info" })}`;
 }
 
@@ -271,6 +299,7 @@ function detailNfl(r) {
   ${cv ? `<div class="metric"><b>${P(cv[0], 0)}</b><span>${esc(g.h)} deckt ${SG(g.mk, 1)}</span><small>Push ${P(cv[1], 0)} · ${esc(g.a)} deckt ${P(cv[2], 0)}</small></div>` : ""}<div class="metric"><b>${r.edge === null ? "–" : SG(r.edge * 100, 1) + " %"}</b><span>Beste Edge${r.edgeRaw ? " (gedeckelt)" : ""}</span><small>${esc(r.eLab || "keine Linie")}${r.edgeRaw ? " · gerechnet " + SG(r.edgeRaw * 100, 1) + " %" : ""}</small></div></div>
   <button class="btn primary" data-act="savePred">Prognose speichern</button></section>
   ${X.gameBets(g)}
+  ${oddsSourcesHtml(g)}
   <section class="sect" id="s-bars"><h2>Margenverteilung</h2><div class="cols">${bars.map((b) => `<div class="col ${b.k + sLine > 0 ? "w" : b.k + sLine < 0 ? "l" : "p"}" style="height:${((b.p / mx) * 100).toFixed(1)}%" title="${b.k}"></div>`).join("")}</div><div class="axis"><span>${esc(an)} +24</span><span>0</span><span>${esc(hn)} +24</span></div>
   <div class="legend"><span><i class="c0" style="background:var(--accent)"></i>${esc(g.h)} deckt${g.mk !== null ? " " + SG(g.mk, 1) : ""}</span><span><i style="background:var(--teal)"></i>${esc(g.a)} deckt</span></div></section>
   ${nflCompare(g, r)}
@@ -360,7 +389,7 @@ function viewAnleitung() {
 }
 function srcRows() {
   const st = (id) => (S.liveStatus || []).filter((s) => (id === "espn_" ? s.id.indexOf("espn_") === 0 && !/^espn_(nfl|inj)/.test(s.id) : id === "espn_nfl" ? /^espn_(nfl|inj)/.test(s.id) : s.id === id || s.id.indexOf(id) === 0)); const sum = (id) => { const l = st(id); if (!l.length) return `<span class="muted">noch nicht abgerufen</span>`; const ok = l.filter((x) => x.ok).length; return `<span class="pill ${ok === l.length ? "g" : ok ? "y" : "r"}">${ok}/${l.length} ok</span>`; };
-  return [["OpenLigaDB (DFB-Pokal, Bundesliga 1–3)", "ja", "Spielplan live", sum("oldb")], ["ESPN Scoreboard Fußball (16 Ligen, Pokale, Europa)", "ja (inoffiziell)", "Spielplan live", sum("espn_") ], ["nflverse games.csv (raw.githubusercontent.com)", "ja", "NFL-Plan, Linien, Ergebnisse, Elo live", sum("nflverse")], ["ESPN NFL Scoreboard und Verletzungen", "ja (inoffiziell)", "Ergebnisse, Venue, Verletzungen live", sum("espn_nfl")], ["Open-Meteo Wetter und Geocoding", "ja", "NFL-Wetter live", sum("openmeteo")], ["football-data.co.uk (Ergebnisse, Quoten)", "nein, keine CORS-Header", "Snapshot-Workflow oder CSV-Import", `<span class="pill n">nur Workflow</span>`]];
+  return [["OpenLigaDB (DFB-Pokal, Bundesliga 1–3)", "ja", "Spielplan live", sum("oldb")], ["ESPN Scoreboard Fußball (16 Ligen, Pokale, Europa)", "ja (inoffiziell)", "Spielplan live", sum("espn_") ], ["nflverse games.csv (raw.githubusercontent.com)", "ja", "NFL-Plan, Linien, Ergebnisse, Elo live", sum("nflverse")], ["ESPN NFL Scoreboard und Verletzungen", "ja (inoffiziell)", "Ergebnisse, Venue, Verletzungen live", sum("espn_nfl")], ["Open-Meteo Wetter und Geocoding", "ja", "NFL-Wetter live", sum("openmeteo")], ["football-data.co.uk (Ergebnisse, Quoten)", "nein, keine CORS-Header", "Snapshot-Workflow oder CSV-Import", `<span class="pill n">nur Workflow</span>`], ["Bovada (öffentliche Coupon-JSON, Fußball 1X2/Total/Handicap, NFL Moneyline/Spread/Total)", "nein", "nur Pipeline, ohne Login", `<span class="pill n">nur Workflow</span>`]];
 }
 function viewDaten() {
   const lv = S.activeLive; const u = S.settings; const stor = S.store;
@@ -382,8 +411,8 @@ function viewMethodik() {
   ${fold("Fußball: Dixon-Coles", `<p>Torerwartungen je Team (Angriff, Abwehr) aus gewichteten Ergebnissen mit Zeitzerfall und Schrumpfung, plus Ligabasis, Heimvorteil und Korrelationsterm ρ für niedrige Ergebnisse. Aus der Torverteilung folgen 1X2, Über/Unter, Beide treffen und Ergebnisraster. Ligenübergreifende Spiele (Pokal, Europa) nutzen aus Pokalspielen geschätzte Ligenstärken und sind unsicherer.</p>`, { open: true })}
   ${fold("NFL: Elo und Marktlinie", `<p>Elo-Ratings (K 20, Heimvorteil 1,9 Punkte, 25 Elo je Punkt, Regression zur Mitte 1/3 beim Saisonwechsel, Margen-Multiplikator) werden live aus nflverse-Ergebnissen fortgeschrieben. Die Margenverteilung (Standardabweichung 13,5, Key Numbers) liefert Siegwahrscheinlichkeit, Cover und Über/Unter gegen die Marktlinie. Wetter (Wind, Kälte, Regen) und Dach, Ruhetage und Divisionsspiele verschieben Spread und Total.</p>`)}
   ${fold("Automatik: Faktoren, Quoten, Lernen", `<p>Eine Pipeline (GitHub Actions, alle 3 Stunden und vor typischen Anstoßzeiten) lädt Spielplan, Ergebnisse, Quoten, Wetter, Ausfälle und Statistiken aus freien Quellen, passt den Dixon-Coles-Fit (Maximum Likelihood, Zeitzerfall, Shrinkage) über alle Ligen neu an und leitet daraus die Faktoren je Spiel ab (Form gegen Erwartung, Ruhetage, Reisedistanz, Tabellen-Motivation, H2H, Wetter am Stadion, Ausfälle in der Premier League, NFL: QB-Status, EPA, Tempo, Turnover). Die App holt diese Daten beim Öffnen. Eigene Eingaben überschreiben nur das jeweilige Feld.</p><p>Jede Prognose wird vor Anstoß protokolliert und danach eingefroren; Ergebnisse (auch Verlängerung/Elfmeterschießen, dann zählt 1X2 als Remis nach 90 Minuten) gleichen sie automatisch ab. Daraus lernt die App Schärfe, Marktanteil und Faktorgewichte (Poisson-Maximum-Likelihood mit Ridge-Prior, Hold-out-Prüfung, erst ab genug Spielen). Paper-Wetten mit 3–15 % Edge und 10 € Einsatz zeigen den ROI ohne Eingabe; der Backtest aus football-data-Quoten misst ROI und Closing-Line-Value.</p>`)}
-  ${fold("Value, Ampeln und Grenzen", `<p>Value = Modell-Wahrscheinlichkeit × Durchschnittsquote − 1 (bester Ausgang). Das Modell kennt keine Startaufstellungen und keine Rotation; Ausfälle gibt es nur für die Premier League. Hohe Werte über 15 % sind meist Modellfehler. Quoten kommen aus football-data oder ESPN/DraftKings, nur für einen Teil der Spiele. Der Backtest zeigt, dass das reine Modell Pinnacle-Preise nicht schlägt.</p>`)}
-  ${fold("Nicht enthalten", `<p>Keine Quelle gefunden für: Startaufstellungen und Ausfälle außerhalb der Premier League, Schiedsrichter, Aufstellungsqualität, NFL-Moneyline, Valkyrie und Valhalla Cup (TipManager sperrt Abrufe). The Odds API bräuchte einen kostenlosen Key. Zeitzonen liegen vor, haben aber kein belegtes Gewicht und fließen nicht ins Modell ein. Eigene Fits (Analyse › Werkzeuge › Eigener Fit) laufen weiterhin daneben; die Pipeline-Ratings stammen aus demselben Verfahren, automatisch über alle Ligen.</p>`)}</div>`;
+  ${fold("Value, Ampeln und Grenzen", `<p>Value = Modell-Wahrscheinlichkeit × Durchschnittsquote − 1 (bester Ausgang). Das Modell kennt keine Startaufstellungen und keine Rotation; Ausfälle gibt es nur für die Premier League. Hohe Werte über 15 % sind meist Modellfehler. Quoten kommen aus football-data.co.uk, ESPN/DraftKings und Bovada; liegen mehrere Quellen vor, nutzt das Modell den Median, die App zeigt zusätzlich die beste Quote. Der Backtest zeigt, dass das reine Modell Pinnacle-Preise nicht schlägt.</p>`)}
+  ${fold("Nicht enthalten", `<p>Keine Quelle gefunden für: Startaufstellungen und Ausfälle außerhalb der Premier League, Schiedsrichter, Aufstellungsqualität, Beide-treffen-Quoten und Spieler-Props, Valkyrie und Valhalla Cup (TipManager sperrt Abrufe). The Odds API, football-data.org und API-Football hätten breitere Märkte, bräuchten aber einen (kostenlosen) API-Key – hier nicht hinterlegt. Zeitzonen liegen vor, haben aber kein belegtes Gewicht und fließen nicht ins Modell ein. Eigene Fits (Analyse › Werkzeuge › Eigener Fit) laufen weiterhin daneben; die Pipeline-Ratings stammen aus demselben Verfahren, automatisch über alle Ligen.</p>`)}</div>`;
 }
 
 /* ============================ Live, Import, Export ============================ */

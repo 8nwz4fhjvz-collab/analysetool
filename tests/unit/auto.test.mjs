@@ -49,10 +49,23 @@ test("NFL: QB-Auto-Wert (Questionable = 25 %) verschiebt Spread/Total und streic
   const af = { [key]: { f: { qb_h: 0.25 }, qb: { h: { name: "X", status: "Questionable", p: 0.25 }, a: { name: "Y", status: "", p: 0 } } } }; const hooks = C.makeHooks({ autoFx: af }); const r = M.createModel(S, undefined, hooks).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true).find((x) => x.g.id === g.id);
   assert.ok(r.o[0] < base.o[0], "Heim-Siegchance sinkt"); assert.ok(r.exp < base.exp, "Total sinkt"); assert.ok(!r.warn.some((w) => /nicht im Modell/.test(w)) && r.warn.some((w) => /automatisch eingerechnet/.test(w)), JSON.stringify(r.warn));
 });
-test("Auto-Quoten: ESPN-Quote nur dort, wo football-data keine hat; Quelle wird benannt", () => {
+test("Auto-Quoten: Pipeline-Konsens überschreibt den Snapshot; ohne Auto bleibt football-data; Quelle wird benannt", () => {
   const fix = [["2026-12-05 15:30", "E0", "E0|A", "E0|B", "", ""], ["2026-12-05 15:30", "E0", "E0|C", "E0|D", "1.50/4.00/6.00", ""], ["2026-12-05 15:30", "E0", "E0|E", "E0|F", "", ""]];
-  const af = { "2026-12-05 15:30|E0|A|E0|B": { odds: { o: [2, 3.3, 3.8], src: "ESPN/DraftKings" } }, "2026-12-05 15:30|E0|C|E0|D": { odds: { o: [9, 9, 9], src: "ESPN/DraftKings" } } };
-  const r = C.injectAutoOdds(fix, af); assert.equal(r.fix[0][4], "2.00/3.30/3.80"); assert.equal(r.fix[1][4], "1.50/4.00/6.00"); assert.equal(r.fix[2][4], ""); assert.equal(r.src["2026-12-05 15:30|E0|A|E0|B"], "ESPN/DraftKings"); assert.equal(r.src["2026-12-05 15:30|E0|C|E0|D"], "football-data");
+  const af = { "2026-12-05 15:30|E0|A|E0|B": { odds: { o: [2, 3.3, 3.8], src: "ESPN/DraftKings" } }, "2026-12-05 15:30|E0|C|E0|D": { odds: { o: [1.8, 3.6, 4.5], src: "Konsens (football-data, Bovada)", sources: [{ src: "football-data", o: [1.5, 4, 6] }, { src: "Bovada", o: [2.1, 3.2, 3] }], best: [2.1, 4, 6], bestSrc: [["Bovada"], ["football-data"], ["football-data"]] } } };
+  const r = C.injectAutoOdds(fix, af); assert.equal(r.fix[0][4], "2.00/3.30/3.80"); assert.equal(r.fix[1][4], "1.80/3.60/4.50"); assert.equal(r.fix[2][4], ""); assert.equal(r.src["2026-12-05 15:30|E0|A|E0|B"], "ESPN/DraftKings"); assert.equal(r.src["2026-12-05 15:30|E0|C|E0|D"], "Konsens (football-data, Bovada)"); assert.equal(r.meta["2026-12-05 15:30|E0|C|E0|D"].best[0], 2.1);
+  const keep = C.injectAutoOdds([fix[1]], {}); assert.equal(keep.fix[0][4], "1.50/4.00/6.00"); assert.equal(keep.src["2026-12-05 15:30|E0|C|E0|D"], "football-data");
+});
+test("Quoten-Konsens: Median für das Modell, höchster Preis als beste Quote, OU/AH der ersten Quelle mit Markt", () => {
+  const m = A.mergeFbOdds([
+    { src: "football-data", o: [2.0, 3.4, 3.8] },
+    { src: "ESPN/DraftKings", o: [2.1, 3.5, 3.6] },
+    { src: "Bovada", o: [1.95, 3.6, 4.0], ou: { line: 2.5, over: 1.87, under: 1.95 }, ah: { line: -0.5, home: 1.91, away: 1.91 } },
+  ]);
+  assert.equal(m.o[0], 2); assert.equal(m.o[1], 3.5); assert.equal(m.o[2], 3.8);
+  assert.equal(m.best[0], 2.1); assert.ok(m.bestSrc[0].includes("ESPN/DraftKings"));
+  assert.match(m.src, /Konsens/); assert.equal(m.ou.line, 2.5); assert.equal(m.ah.line, -0.5); assert.equal(m.sources.length, 3);
+  assert.equal(A.mergeFbOdds([]), null); assert.equal(A.mergeFbOdds([{ src: "x", o: [0.9, 2, 3] }]), null);
+  assert.equal(A.medianOdds([2, 3]), 2.5); assert.equal(A.medianOdds([3.2, 1.5, 2.0]), 2);
 });
 
 /* ---------- Ergebnisse inkl. Verlängerung ---------- */

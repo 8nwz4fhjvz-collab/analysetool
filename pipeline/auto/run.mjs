@@ -60,7 +60,7 @@ for (const [k, { v, games }] of byVenue) { try { const j = await get(`https://ap
   for (const g of games) { const u = A.berlinToUtc(g.ts); const i = idx.get(u.toISOString().slice(0, 13)); if (i === undefined) continue; const o = { t: j.hourly.temperature_2m[i], wind: j.hourly.windspeed_10m[i], rain: j.hourly.precipitation[i] }; wxBy.set(g.ts + "|" + g.h + "|" + g.a, o); wxOk++; } await sleep(80); } catch (e) { wxFail += games.length; } }
 note("wx_fb", "Wetter Fußball (Open-Meteo, Stadionort)", wxOk > 0, `${wxOk} Spiele mit Prognose, ohne Stadionort ${wxNo}, Abruffehler ${wxFail}`, wxOk);
 
-/* ---------- 6) Quoten: football-data (Snapshot) + ESPN/DraftKings ---------- */
+/* ---------- 6) Quoten: football-data (Snapshot) + ESPN/DraftKings + Bovada ---------- */
 const espnOdds = new Map(); let espnN = 0;
 for (const f of espnFiles) { const m = f.match(/^(.+)_(\d{6})\.json$/); if (!m || !(LEAGUE_OF[m[1]] || CUPS[m[1]] || /^ger\./.test(m[1]))) continue; const slug = m[1]; const j = rj(`${RAW}/esp/${f}`, null); if (!j) continue; const kf = /^ger\./.test(slug) ? (n) => { const v = fin[slug + "|" + n]; return v ? v[0] + "|" + v[1] : olKey(n); } : espnKey(slug);
   for (const e of j.events || []) { if (e.status.type.state !== "pre") continue; const o = A.espnOdds(e); if (!o) continue; const c = e.competitions[0].competitors; const H = c.find((x) => x.homeAway === "home"), Aw = c.find((x) => x.homeAway === "away"); espnOdds.set(kf(H.team.displayName) + "|" + kf(Aw.team.displayName), o); espnN++; } }
@@ -77,7 +77,10 @@ note("nfl_qb", "ESPN Depthchart + Injuries (QB1-Status)", depthOk > 10, `${depth
 /* ---------- 8) Faktoren je Spiel ---------- */
 const expGd = (m) => { try { const l = model.fbLam(m.h, m.a, "auto"); return l.lh - l.la; } catch (e) { return null; } };
 const seasonStart = TODAY.slice(5, 7) >= "07" ? TODAY.slice(0, 4) + "-07-01" : (+TODAY.slice(0, 4) - 1) + "-07-01"; const tables = {}; const tab = (comp) => (tables[comp] = tables[comp] || A.leagueTable(matches, comp, seasonStart));
-const fb = {}; const cov = {}; const ensureCov = (c) => (cov[c] = cov[c] || { n: 0, odds: 0, oddsEspn: 0, form: 0, rest: 0, trav: 0, mot: 0, h2h: 0, wx: 0, inj: 0, derby: 0 });
+const bov = rj(WORK + "/bovada_odds.json", null);
+if (bov && (bov.fbN || bov.nflN)) note("bovada", "Bovada (öffentliche Coupon-JSON, ohne Login)", true, `${bov.fbN || 0} Fußball-, ${bov.nflN || 0} NFL-Spiele, ${bov.pathsOk || 0}/${bov.paths || 0} Pfade, nicht zugeordnet ${bov.unmatchedN || 0}`, (bov.fbN || 0) + (bov.nflN || 0));
+else note("bovada", "Bovada (öffentliche Coupon-JSON, ohne Login)", false, bov ? "keine zugeordneten Spiele" : "Datei fehlt (Pipeline-Schritt odds_bovada.py)");
+const fb = {}; const cov = {}; const ensureCov = (c) => (cov[c] = cov[c] || { n: 0, odds: 0, oddsEspn: 0, oddsBovada: 0, oddsMulti: 0, form: 0, rest: 0, trav: 0, mot: 0, h2h: 0, wx: 0, inj: 0, derby: 0 });
 for (const g of FBG) {
   const key = g.ts + "|" + g.h + "|" + g.a; const f = {}; const c = ensureCov(g.comp); c.n++;
   const fh = A.formValue(sched, g.h, g.ts, expGd), fa = A.formValue(sched, g.a, g.ts, expGd); if (fh !== null && fa !== null) { f.form_h = fh; f.form_a = fa; c.form++; }
@@ -87,14 +90,19 @@ for (const g of FBG) {
   const hh = A.h2hValue(matches, g.h, g.a, g.ts); if (hh !== null) { f.h2h_h = hh; f.h2h_a = -hh; c.h2h++; }
   const w = wxBy.get(key); let wx = null; if (w) { const k = A.wxClasses(w); f.rain_h = k.rain; f.wind_h = k.wind; f.temp_h = k.temp; wx = { t: Math.round(w.t * 10) / 10, wind: Math.round(w.wind), rain: Math.round(w.rain * 10) / 10 }; c.wx++; }
   let inj = null; if (g.comp === "E0" && fpl) { const ih = fpl.teams[g.h], ia = fpl.teams[g.a]; if (ih && ia) { f.absA_h = ih.absA; f.absA_a = ia.absA; f.absD_h = ih.absD; f.absD_a = ia.absD; f.gk_h = ih.gk; f.gk_a = ia.gk; f.susp_h = ih.susp; f.susp_a = ia.susp; inj = { h: ih.list, a: ia.list, at: fpl.at, fresh: fplFresh }; c.inj++; } }
-  let odds = null; if (g.odds && g.odds.length === 3) { odds = { o: g.odds, src: "football-data" }; c.odds++; } else { const e = espnOdds.get(g.h + "|" + g.a); if (e) { odds = { o: e, src: "ESPN/DraftKings" }; c.oddsEspn++; } }
+  const srcs = []; if (g.odds && g.odds.length === 3) srcs.push({ src: "football-data", o: g.odds });
+  const e = espnOdds.get(g.h + "|" + g.a); if (e) srcs.push({ src: "ESPN/DraftKings", o: e });
+  const bv = bov && bov.fb && bov.fb[key]; if (bv && bv.odds && bv.odds.length === 3) srcs.push({ src: "Bovada", o: bv.odds, ou: bv.ou, ah: bv.ah });
+  const odds = A.mergeFbOdds(srcs);
+  if (odds) { if (odds.sources.some((s) => s.src === "football-data")) c.odds++; if (odds.sources.some((s) => s.src === "ESPN/DraftKings")) c.oddsEspn++; if (odds.sources.some((s) => s.src === "Bovada")) c.oddsBovada++; if (odds.sources.length > 1) c.oddsMulti++; }
   fb[key] = { f, wx, inj, odds, na: Object.keys(f).length };
 }
 { const ft = rj(WORK + "/fb_team.json", null); if (ft && ft.teams && Object.keys(ft.teams).length > 50) { wj(DATA + "/fb_team.json", ft); console.log(`fb_team.json: ${Object.keys(ft.teams).length} Teams, H2H ${Object.keys(ft.h2h || {}).length}`); } else console.log("fb_team.json: keine neuen Daten (alter Stand bleibt)"); }
 const nflTeam = rj(WORK + "/nfl_team.json", null); { const n = nflTeam ? Object.keys(nflTeam.teams).length : 0; const pb = nflTeam ? Object.values(nflTeam.teams).filter((t) => t.pbp).length : 0; note("nfl_team", "NFL-Teamvergleich (nflverse games.csv, stats_team_week, play_by_play)", n >= 30 && pb >= 30, nflTeam ? `${n} Teams, Play-by-Play-Daten für ${pb}, H2H ${Object.keys(nflTeam.h2h).length} Paarungen, Saison ${nflTeam.season}` : "nicht erzeugt", n); }
 const nflOut = {}; for (const g of NFLG) { const f = {}; const st = nflStats; const q1 = qb[g.h], q2 = qb[g.a]; if (q1 && q2) { f.qb_h = q1.p; f.qb_a = q2.p; }
   if (st && st[g.h] && st[g.a]) { f.epa_h = st[g.h].epa; f.epa_a = st[g.a].epa; f.pace_h = r1(st[g.h].plays - 63); f.pace_a = r1(st[g.a].plays - 63); f.to_h = st[g.h].to; f.to_a = st[g.a].to; }
-  nflOut[g.ts + "|" + g.h + "|" + g.a] = { f, qb: { h: q1 || null, a: q2 || null }, na: Object.keys(f).length }; }
+  const nk = g.ts + "|" + g.h + "|" + g.a; const bno = bov && bov.nfl && bov.nfl[nk];
+  nflOut[nk] = { f, qb: { h: q1 || null, a: q2 || null }, na: Object.keys(f).length, odds: bno ? { src: "Bovada", ml: bno.ml || null, spread: bno.spread || null, tot: bno.tot || null } : null }; }
 function r1(x) { return Math.round(x * 10) / 10; }
 if (!qb || !Object.keys(qb).length) console.log("Hinweis: keine QB-Daten");
 
@@ -116,4 +124,5 @@ const fl = rj(WORK + "/fetch_log.json", { items: [] }); const bySrc = {}; for (c
 const fetched = Object.values(bySrc);
 const auto = { schema: 1, generatedAt: new Date().toISOString(), today: TODAY, fb, nfl: nflOut, nflTeam, fpl: fpl ? { gw: fpl.gw, at: fpl.at, fresh: fplFresh } : null, nflStats: nflStats || null, coverage: cov, espnOddsN: espnN, sources: srcLog.concat(fetched.map((s) => ({ id: "fetch:" + s.name, name: s.name, ok: s.fail === 0, at: s.last ? s.last.replace(" ", "T") + ":00" : null, detail: `${s.ok} Dateien ok, ${s.fail} Fehler${s.kept ? " (alte Datei behalten: " + s.kept + ")" : ""}`, n: s.ok }))), notes: { fpl_unmatched: fpl ? fpl.unmatched : [] } };
 wj(DATA + "/auto.json", auto);
-const sum = (k) => Object.values(cov).reduce((s, c) => s + c[k], 0); console.log(`auto.json: ${Object.keys(fb).length} Fußball-, ${Object.keys(nflOut).length} NFL-Spiele; Faktoren form ${sum("form")}, rest ${sum("rest")}, trav ${sum("trav")}, mot ${sum("mot")}, h2h ${sum("h2h")}, wx ${sum("wx")}, inj ${sum("inj")}; Quoten fd ${sum("odds")} + ESPN ${sum("oddsEspn")}`);
+const sum = (k) => Object.values(cov).reduce((s, c) => s + (c[k] || 0), 0); const nOdds = Object.values(fb).filter((x) => x.odds && x.odds.o).length; const nNflO = Object.values(nflOut).filter((x) => x.odds && (x.odds.ml || x.odds.spread || x.odds.tot)).length;
+console.log(`auto.json: ${Object.keys(fb).length} Fußball-, ${Object.keys(nflOut).length} NFL-Spiele; Faktoren form ${sum("form")}, rest ${sum("rest")}, trav ${sum("trav")}, mot ${sum("mot")}, h2h ${sum("h2h")}, wx ${sum("wx")}, inj ${sum("inj")}; Quoten ${nOdds}/${Object.keys(fb).length} (fd ${sum("odds")}, ESPN ${sum("oddsEspn")}, Bovada ${sum("oddsBovada")}, mehrere ${sum("oddsMulti")}); NFL-Quoten Bovada ${nNflO}/${Object.keys(nflOut).length}`);

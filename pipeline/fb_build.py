@@ -2,8 +2,9 @@
 """Fussball-Spielplan (naechste 7 Tage ab heute 00:00 Berlin), Quoten, DFB-Pokal-Restfeld.
 Quellen: OpenLigaDB (DFB, BL1-3), ESPN Scoreboard (Ligen/Europa/Pokale), football-data.co.uk fixtures.csv (Quoten).
 Schreibt work/fixtures.json, work/dfb_alive.json, work/fb_report.json."""
-import json, glob, csv, datetime, collections, os
+import json, glob, csv, datetime, collections, os, sys
 from zoneinfo import ZoneInfo
+from odds_names import match_name, build_index, FD_DIV
 BER = ZoneInfo('Europe/Berlin')
 ROOT = os.path.dirname(os.path.abspath(__file__)); RAW = ROOT + '/data/raw'; W = ROOT + '/work'
 NOW = datetime.datetime.now(BER); T0 = NOW.replace(hour=0, minute=0, second=0, microsecond=0); T1 = T0 + datetime.timedelta(days=7)
@@ -60,12 +61,21 @@ for r in csv.DictReader(open(RAW + '/fx.csv', encoding='utf-8-sig')):
     if None in o: o = [fl(r.get('B365H')), fl(r.get('B365D')), fl(r.get('B365A'))]
     if None in o: continue
     odds[(r['Div'], r['HomeTeam'], r['AwayTeam'])] = o
+# D1/D2 -> BL1/BL2 (football-data nutzt andere Div-Kürzel und oft andere Klubnamen)
+idx_bl = {lg: build_index(t['n'] for t in fits['leagues'][lg]['teams']) for lg in ('BL1', 'BL2') if lg in fits['leagues']}
+for (div, h, a), o in list(odds.items()):
+    lg = FD_DIV.get(div)
+    if lg in idx_bl:
+        mh, _ = match_name(idx_bl[lg], h)
+        ma, _ = match_name(idx_bl[lg], a)
+        if mh and ma:
+            odds[(lg, mh, ma)] = o
 out = []
 for t, comp, h, a, extra in sorted(fix, key=lambda x: (x[0], x[1], x[2])):
-    o = odds.get((comp, h.split('|')[1], a.split('|')[1])) if comp in ('E0', 'E1', 'E2', 'E3', 'SC0', 'SP1', 'SP2', 'I1', 'I2', 'F1', 'F2', 'N1', 'B1', 'P1', 'T1', 'G1') else None
+    o = odds.get((comp, h.split('|')[1], a.split('|')[1])) if comp in ('BL1', 'BL2', 'E0', 'E1', 'E2', 'E3', 'SC0', 'SP1', 'SP2', 'I1', 'I2', 'F1', 'F2', 'N1', 'B1', 'P1', 'T1', 'G1') else None
     out.append([t.strftime('%Y-%m-%d %H:%M'), comp, h, a, ('%.2f/%.2f/%.2f' % tuple(o)) if o else '', extra])
 json.dump(out, open(W + '/fixtures.json', 'w'), ensure_ascii=False)
-# Quoten fuer BL1-3 (football-data D1 fixtures nutzt D1 statt BL1): separate Zuordnung ueber fd-Namen nicht noetig; BL-Quoten bleiben leer wie bisher
+# BL1/BL2-Quoten: fixtures.csv (D1/D2) per Namensabgleich (odds_names) zugeordnet; BL3 hat bei football-data keine Quoten.
 # DFB-Pokal: Restfeld = Sieger der abgeschlossenen + Teilnehmer der offenen Spiele der aktuellen Runde
 d = json.load(open(RAW + '/dfb_2026.json')); rounds = collections.defaultdict(list)
 for m in d: rounds[m['matchDateTime'][:10] if False else m['group']['groupOrderID']].append(m)

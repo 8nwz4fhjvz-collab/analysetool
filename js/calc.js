@@ -335,8 +335,17 @@ export function paperSummary(preds) {
 
 /** FB_FIX-Einträge ohne Quoten bekommen, wo vorhanden, die Auto-Quoten (z. B. ESPN/DraftKings). Rückgabe: {fix, src: {ts|h|a: Quelle}}. */
 export function injectAutoOdds(fix, autoFb) {
-  const src = {}; const out = fix.map((f) => { const k = f[0] + "|" + f[2] + "|" + f[3]; const ao = autoFb && autoFb[k] && autoFb[k].odds; if (f[4]) { src[k] = "football-data"; return f; } if (ao && ao.o && ao.o.length === 3) { src[k] = ao.src; const g = f.slice(); g[4] = ao.o.map((x) => x.toFixed(2)).join("/"); return g; } return f; });
-  return { fix: out, src };
+  const src = {}, meta = {};
+  const out = fix.map((f) => {
+    const k = f[0] + "|" + f[2] + "|" + f[3]; const ao = autoFb && autoFb[k] && autoFb[k].odds;
+    if (ao && ao.o && ao.o.length === 3 && ao.o.every((x) => +x > 1 && +x < 100)) {
+      src[k] = ao.src || "auto"; meta[k] = ao;
+      const g = f.slice(); g[4] = ao.o.map((x) => Number(x).toFixed(2)).join("/"); return g;
+    }
+    if (f[4]) { src[k] = "football-data"; return f; }
+    return f;
+  });
+  return { fix: out, src, meta };
 }
 /** Prognose-Kandidaten für das Log aus den Modellzeilen. ctx: {model, autoFx, inputs, factorsOn, cap, oddsSrc(g)} */
 export function buildCandidates(rows, ctx) {

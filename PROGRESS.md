@@ -28,3 +28,6 @@ Etappe 4: Version 1.7.0, README; Unit 95, E2E 58 (iPhone-Viewport, kein Überlau
 
 ## 1.7.1 – Wetten in der Detailanalyse (05.12.2026): FERTIG
 Analyse › Spiel (Fußball und NFL): Block „Wetten“ direkt unter den Kernzahlen, aufgeklappt, Ampelliste wie Experte › Je Spiel (gemeinsame Renderer `gameBets`/`gameBetsList` in expertui.js). + Schein, Sortierung, Hinweis „kein Gewinnversprechen“. Version 1.7.1. Tests: Unit 95, neuer E2E-Test Analyse › Spiel Wetten (Fußball und NFL, kein Überlauf).
+
+## 1.7.2 – Weitere Buchmacherquelle (05.12.2026): FERTIG
+Zusätzliche freie Quelle Bovada (öffentliche Coupon-JSON, ohne Login): Fußball 1X2/Total/Handicap, NFL Moneyline/Spread/Total. football-data D1/D2 → BL1/BL2. Merge als Median, UI mit Quelle und „Beste Quote“. Fallback, wenn Bovada ausfällt. Version 1.7.2 (inkl. Service Worker). Abdeckung nach Pipeline-Lauf (05.12.2026, 16:36 Uhr MEZ): Fußball 228/249 Spiele mit 1X2 (vorher 192/240 in auto.json bzw. 103/240 nur football-data im Snapshot; neu 121 football-data inkl. BL1/BL2, 197 ESPN, 109 Bovada, 126 mit mehreren Quellen; 109 mit Über/Unter und Handicap). NFL: 13/14 Spiele mit Moneyline, Spread- und Total-Preisen (vorher 0 Preise, nur nflverse-Linien). 21 Fußballspiele ohne Quote (u. a. 3. Liga, Teile von Serie B/Championship/LaLiga 2). Tests: Unit 97.

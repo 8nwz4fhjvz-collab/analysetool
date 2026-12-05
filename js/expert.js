@@ -79,16 +79,21 @@ export function marketIds(r) {
   const g = r.g, ids = [];
   if (g.sp === "fb") {
     ids.push("1x2:0", "1x2:1", "1x2:2", "dc:1X", "dc:X2", "dc:12", "btts:y", "btts:n");
-    for (const L of [0.5, 1.5, 2.5, 3.5, 4.5]) ids.push("ou:" + L + ":o", "ou:" + L + ":u");
-    for (const L of [-2.5, -1.5, 1.5, 2.5]) ids.push("ah:h:" + L, "ah:a:" + L);
+    const ouL = [0.5, 1.5, 2.5, 3.5, 4.5]; const ahL = [-2.5, -1.5, 1.5, 2.5];
+    if (g.oddsMeta && g.oddsMeta.ou && isFinite(+g.oddsMeta.ou.line) && !ouL.includes(+g.oddsMeta.ou.line)) ouL.push(+g.oddsMeta.ou.line);
+    if (g.oddsMeta && g.oddsMeta.ah && isFinite(+g.oddsMeta.ah.line)) { const L = +g.oddsMeta.ah.line; if (!ahL.includes(L)) ahL.push(L); if (!ahL.includes(-L) && L !== 0) ahL.push(-L); }
+    for (const L of ouL) ids.push("ou:" + L + ":o", "ou:" + L + ":u");
+    for (const L of ahL) ids.push("ah:h:" + L, "ah:a:" + L);
     for (const L of [0.5, 1.5, 2.5]) ids.push("tt:h:" + L + ":o", "tt:h:" + L + ":u", "tt:a:" + L + ":o", "tt:a:" + L + ":u");
   } else {
     ids.push("ml:h", "ml:a");
     const mk = g.mk !== null && g.mk !== undefined ? g.mk : -r.mg; const lines = new Set();
     if (g.mk !== null && g.mk !== undefined) lines.add(g.mk);
+    if (g.oddsMeta && g.oddsMeta.spread && isFinite(+g.oddsMeta.spread.line)) lines.add(+g.oddsMeta.spread.line);
     for (const d of [-10, -7, -4, 4, 7, 10]) lines.add(half(mk + d));
     for (const L of lines) { ids.push("ah:h:" + L, "ah:a:" + -L); }
     const tot = g.tot !== null && g.tot !== undefined ? g.tot : r.exp; const tl = new Set(); if (g.tot !== null && g.tot !== undefined) tl.add(g.tot);
+    if (g.oddsMeta && g.oddsMeta.tot && isFinite(+g.oddsMeta.tot.line)) tl.add(+g.oddsMeta.tot.line);
     for (const d of [-10, -7, -4, 4, 7, 10]) tl.add(half(tot + d));
     for (const L of tl) ids.push("ou:" + L + ":o", "ou:" + L + ":u");
     const eh = (r.exp + r.mg) / 2, ea = (r.exp - r.mg) / 2;
@@ -108,12 +113,35 @@ export function dists(r) {
   const mkt = hasMk || hasT ? distNfl(hasMk ? -g.mk : r.mg, hasT ? g.tot : r.exp) : null;
   return { mix, pure, mkt };
 }
-/** Buchmacherquote je Markt, wo bekannt. Fußball: 1X2 (Quelle der App). NFL: Spread und Total auf der Marktlinie mit angenommener Standardquote 1,91 (−110), Preise selbst liegen nicht vor. */
+/** Buchmacherquote je Markt, wo bekannt. Fußball: 1X2-Konsens (Median), dazu OU/AH wenn eine Quelle sie liefert. NFL: Moneyline/Spread/Total-Preise (Bovada), sonst Spread/Total auf der Marktlinie mit angenommener Standardquote 1,91. */
 export function bookOdds(r, id) {
-  const g = r.g, p = String(id).split(":");
-  if (g.sp === "fb" && p[0] === "1x2" && g.odds && g.odds.length === 3 && g.odds.every((x) => x > 1)) return { o: g.odds[+p[1]], src: "Ø-Quote" };
-  if (g.sp === "nfl" && p[0] === "ah" && g.mk !== null && g.mk !== undefined && Math.abs((p[1] === "h" ? +p[2] : -p[2]) - g.mk) < 1e-9) return { o: EXPERT.nfl.std, src: "Standardquote 1,91 angenommen (Linie vom Markt, Preis nicht)", assumed: true };
-  if (g.sp === "nfl" && p[0] === "ou" && g.tot !== null && g.tot !== undefined && Math.abs(+p[1] - g.tot) < 1e-9) return { o: EXPERT.nfl.std, src: "Standardquote 1,91 angenommen (Linie vom Markt, Preis nicht)", assumed: true };
+  const g = r.g, p = String(id).split(":"), meta = g.oddsMeta || {};
+  const near = (a, b) => isFinite(a) && isFinite(b) && Math.abs(a - b) < 1e-9;
+  if (g.sp === "fb" && p[0] === "1x2" && g.odds && g.odds.length === 3 && g.odds.every((x) => x > 1)) {
+    const i = +p[1]; const rec = { o: g.odds[i], src: g.oddsSrc || (meta.src) || "Ø-Quote" };
+    if (meta.best && meta.best[i]) { rec.best = meta.best[i]; rec.bestSrc = (meta.bestSrc && meta.bestSrc[i] && meta.bestSrc[i].join(", ")) || ""; }
+    return rec;
+  }
+  if (g.sp === "fb" && p[0] === "ou" && meta.ou && near(+p[1], +meta.ou.line) && meta.ou.over && meta.ou.under)
+    return { o: p[2] === "o" ? +meta.ou.over : +meta.ou.under, src: meta.ou.src || meta.src || "Bovada" };
+  if (g.sp === "fb" && p[0] === "ah" && meta.ah && isFinite(+meta.ah.line) && meta.ah.home && meta.ah.away) {
+    if (p[1] === "h" && near(+p[2], +meta.ah.line)) return { o: +meta.ah.home, src: meta.ah.src || meta.src || "Bovada" };
+    if (p[1] === "a" && near(+p[2], -meta.ah.line)) return { o: +meta.ah.away, src: meta.ah.src || meta.src || "Bovada" };
+  }
+  if (g.sp === "nfl" && p[0] === "ml" && meta.ml && meta.ml.home && meta.ml.away)
+    return { o: p[1] === "h" ? +meta.ml.home : +meta.ml.away, src: meta.src || "Bovada" };
+  if (g.sp === "nfl" && p[0] === "ah") {
+    if (meta.spread && meta.spread.home && meta.spread.away && near(p[1] === "h" ? +p[2] : -p[2], +meta.spread.line))
+      return { o: p[1] === "h" ? +meta.spread.home : +meta.spread.away, src: meta.src || "Bovada" };
+    if (g.mk !== null && g.mk !== undefined && near(p[1] === "h" ? +p[2] : -p[2], g.mk))
+      return { o: EXPERT.nfl.std, src: "Standardquote 1,91 angenommen (Linie vom Markt, Preis nicht)", assumed: true };
+  }
+  if (g.sp === "nfl" && p[0] === "ou") {
+    if (meta.tot && meta.tot.over && meta.tot.under && near(+p[1], +meta.tot.line))
+      return { o: p[2] === "o" ? +meta.tot.over : +meta.tot.under, src: meta.src || "Bovada" };
+    if (g.tot !== null && g.tot !== undefined && near(+p[1], g.tot))
+      return { o: EXPERT.nfl.std, src: "Standardquote 1,91 angenommen (Linie vom Markt, Preis nicht)", assumed: true };
+  }
   return null;
 }
 /** Sicherheit und Einstufung eines Beins. */
@@ -146,7 +174,7 @@ export function evalGame(r, ctx = {}, D = dists(r)) { const nm = ctx.nm || { h: 
     const lo = Math.max(0.001, Math.min(...ps) - EXPERT.bandC), hi = Math.min(0.999, Math.max(...ps) + EXPERT.bandC);
     const bo = bookOdds(r, id); const wv = warnsFor(r, id, ctx); const rt = rate(p, lo, wv.hard.length > 0, wv.soft.length > 0);
     const pp = id.split(":"); const alt = r.g.sp === "nfl" && ((pp[0] === "ah" && !(r.g.mk !== null && r.g.mk !== undefined && Math.abs((pp[1] === "h" ? +pp[2] : -pp[2]) - r.g.mk) < 1e-9)) || (pp[0] === "ou" && !(r.g.tot !== null && r.g.tot !== undefined && Math.abs(+pp[1] - r.g.tot) < 1e-9)));
-    out.push({ key: ctx.key, id, label: label(id, nm, r.g.sp), fam: family(id), alt, p, pPure, pMkt, lo, hi, fair: 1 / p, minOdds: 1 / lo, odds: bo ? bo.o : null, oddsSrc: bo ? bo.src : null, assumed: !!(bo && bo.assumed), edge: bo ? p * bo.o - 1 : null, edgeLo: bo ? lo * bo.o - 1 : null, warn: wv, rating: rt, n: ctx.n || null, sp: r.g.sp });
+    out.push({ key: ctx.key, id, label: label(id, nm, r.g.sp), fam: family(id), alt, p, pPure, pMkt, lo, hi, fair: 1 / p, minOdds: 1 / lo, odds: bo ? bo.o : null, oddsSrc: bo ? bo.src : null, assumed: !!(bo && bo.assumed), best: bo && bo.best ? bo.best : null, bestSrc: bo && bo.bestSrc ? bo.bestSrc : null, edge: bo ? p * bo.o - 1 : null, edgeLo: bo ? lo * bo.o - 1 : null, warn: wv, rating: rt, n: ctx.n || null, sp: r.g.sp });
   }
   return out;
 }

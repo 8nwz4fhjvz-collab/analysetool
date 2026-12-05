@@ -78,3 +78,15 @@ test("Begründung: Puffer, Ränge und Kontext", () => {
   const t = E.reasonNfl({ id: "ou:37.5:o" }, r, cmp, { nm: { h: "Lions", a: "Falcons" }, wx: [20, 30, 0] }); assert.match(t, /Wind 20 mph/); assert.match(t, /Gesamtpunkte/);
   const f = E.reasonFb({ id: "1x2:0" }, fbRow(), { nm: { h: "A", a: "B" }, rk: { h: { att: 2, def: 4, n: 18 }, a: { att: 15, def: 16, n: 18 } }, fx: { form_h: 1.2, form_a: -0.8, absA_a: 2 } }); assert.match(f, /Angriff A Rang 2 gegen Abwehr B Rang 16/); assert.match(f, /Ausfälle/);
 });
+
+test("Buchmacherquote: Konsens-1X2, Bovada-OU/AH, NFL-Preise statt 1,91 wenn vorhanden", () => {
+  const fb = { g: { sp: "fb", odds: [2, 3.4, 3.8], oddsSrc: "Konsens (football-data, Bovada)", oddsMeta: { src: "Konsens (football-data, Bovada)", best: [2.1, 3.6, 4], bestSrc: [["Bovada"], ["football-data"], ["Bovada"]], ou: { line: 2.5, over: 1.87, under: 1.95, src: "Bovada" }, ah: { line: -0.5, home: 1.91, away: 1.95, src: "Bovada" } } } };
+  const h = E.bookOdds(fb, "1x2:0"); assert.equal(h.o, 2); assert.match(h.src, /Konsens/); assert.equal(h.best, 2.1);
+  const ou = E.bookOdds(fb, "ou:2.5:o"); assert.equal(ou.o, 1.87); assert.equal(ou.src, "Bovada");
+  const ah = E.bookOdds(fb, "ah:h:-0.5"); assert.equal(ah.o, 1.91); assert.equal(E.bookOdds(fb, "ah:a:0.5").o, 1.95);
+  assert.equal(E.bookOdds(fb, "ou:3.5:o"), null);
+  const nfl = { g: { sp: "nfl", mk: 6.5, tot: 44.5, oddsMeta: { src: "Bovada", ml: { home: 2.4, away: 1.61 }, spread: { line: 6.5, home: 1.91, away: 1.91 }, tot: { line: 44.5, over: 1.87, under: 1.95 } } } };
+  assert.equal(E.bookOdds(nfl, "ml:h").o, 2.4); assert.equal(E.bookOdds(nfl, "ah:h:6.5").o, 1.91); assert.equal(E.bookOdds(nfl, "ah:h:6.5").assumed, undefined);
+  assert.equal(E.bookOdds(nfl, "ou:44.5:u").o, 1.95);
+  const assumed = E.bookOdds({ g: { sp: "nfl", mk: 3, tot: 40 } }, "ah:h:3"); assert.equal(assumed.assumed, true);
+});

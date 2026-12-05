@@ -19,6 +19,8 @@ python3 results_index.py data/raw work/results_index_new.json work/espn_results.
 python3 diff_report.py
 python3 embed.py | head -1
 step "Snapshot"; node "$APP/tools/build_snapshot.mjs" "$R/out/data_block.txt" "$R"
+step "Buchmacherquoten (Bovada, oeffentlich, ohne Login)"
+python3 odds_bovada.py || echo "odds_bovada.py fehlgeschlagen (alte/keine Bovada-Quoten bleiben)"
 step "Auto-Daten (Faktoren, Aufstellungen/Verletzungen, Ergebnisse, Wetter, Quoten, eSports)"
 node "$R/auto/run.mjs"
 step "Lernschleife, Prognose-Protokoll, Backtest (ROI/CLV)"

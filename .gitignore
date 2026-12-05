@@ -1,3 +1,6 @@
 node_modules/
 tests/e2e/live-real.json
 screens/
+
+__pycache__/
+*.pyc
