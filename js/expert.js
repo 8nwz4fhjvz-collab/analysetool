@@ -6,7 +6,7 @@ import * as M from "./model.js";
 /** Belegte Einstellungen (Zahlen aus tools/expert_backtest.mjs, siehe README „Tippexperte“). */
 export const EXPERT = {
   bandC: 0.02,       // Kalibrierzuschlag des Bands: Backtest-Kalibrierfehler (p ≥ 50 %) Fußball 0,2 pp, NFL 0,5 pp; sichere NFL-Tipps 1,9 pp zu optimistisch (80,0 % vorhergesagt, 78,2 % getroffen)
-  safeMin: 0.7,      // „solide“ ab unterer Bandgrenze 70 %: Backtest-Test Treffer 91,1 % (Fußball, n 5.653) bzw. 78,2 % (NFL, n 866)
+  safeMin: 0.7,      // „solide“ ab unterer Bandgrenze 70 %: Backtest über alle Märkte (Test) grün 85,6 % getroffen / 85,7 % vorhergesagt (Fußball, n 61.736), NFL 78,2 % / 78,2 % (n 6.022); gelb 63,7 % / 67,2 %, rot 25,9 % / 33,8 %. Untere Spanne 70–80 %: 77,6 % (Fußball) bzw. 78,1 % (NFL) getroffen
   riskMin: 0.5,      // darunter „Finger weg“
   pMax: 0.93,        // Beine über 93 % (Fair-Quote < 1,075) bringen als Kombi-Bein fast nichts
   minEdge: null,     // Value: kein Edge-Fenster mit Gewinn belegt (Fußball Edge ≥ 3 %: ROI −9,2 % Training / −10,3 % Test; NFL Edge ≥ 3 %: −2,4 % / −5,3 %) → „aktuell kein belegbarer Value“
@@ -269,7 +269,14 @@ export function reasonFb(t, r, o = {}) {
   else if (rk.h && rk.a && rk.h.att && rk.a.att) parts.push("Angriffsränge " + rk.h.att + " und " + rk.a.att + (f === "ou" || f === "btts" ? ", Abwehrränge " + rk.h.def + " und " + rk.a.def : ""));
   const fx = o.fx || {}; if (isFinite(fx.form_h) && isFinite(fx.form_a) && (Math.abs(fx.form_h) >= 0.5 || Math.abs(fx.form_a) >= 0.5)) parts.push("Form " + M.SG(fx.form_h, 1) + " zu " + M.SG(fx.form_a, 1));
   const ab = (s) => (+fx["absA_" + s] || 0) + (+fx["absD_" + s] || 0) + (+fx["gk_" + s] || 0) + (+fx["susp_" + s] || 0); if (ab("h") || ab("a")) parts.push("Ausfälle " + nm.h + " " + ab("h") + ", " + nm.a + " " + ab("a"));
-  return parts.slice(0, 4).join(" · ");
+  const th = o.ft && o.ft.h, ta = o.ft && o.ft.a; const pc = (x) => Math.round(x * 100) + " %"; const fin = (x) => typeof x === "number" && isFinite(x);
+  if (th && ta) {
+    if ((side === "h" || side === "a") && f !== "tt") { const me = side === "h" ? th : ta, op = side === "h" ? ta : th; if (fin(me.pos) && fin(op.pos) && me.lg === op.lg) parts.push("Tabelle " + me.pos + ". gegen " + op.pos + "."); if (fin(me.xgf) && fin(op.xgf)) parts.push("xG-Differenz " + M.SG(me.xgf - me.xga, 1) + " zu " + M.SG(op.xgf - op.xga, 1)); }
+    if (f === "ou" && fin(th.o25) && fin(ta.o25)) parts.push("Saison über 2,5: " + pc(th.o25) + " und " + pc(ta.o25));
+    if (f === "btts" && fin(th.btts) && fin(ta.btts)) parts.push("beide trafen: " + pc(th.btts) + " und " + pc(ta.btts));
+    if (f === "tt") { const me = side === "h" ? th : ta, op = side === "h" ? ta : th; if (fin(me.gf) && fin(op.ga)) parts.push("Tore " + M.D(me.gf, 1) + " je Spiel, Gegner kassiert " + M.D(op.ga, 1)); }
+  }
+  return parts.slice(0, 5).join(" · ");
 }
 /** Fazit eines Scheins in Klartext (wie eine händische Bewertung). */
 export function verdict(ev, legs) {

@@ -5,6 +5,7 @@ import * as LV from "./live.js";
 import * as C from "./calc.js";
 import * as NC from "./nflcmp.js";
 import * as FC from "./fbcmp.js";
+import * as PL from "./plus.js";
 import { createTools } from "./tools.js";
 import { createExpert } from "./expertui.js";
 
@@ -22,7 +23,7 @@ const S = {
   open: new Set(), ctx: new Map(), scroll: {}, foldState: {}, lastSub: {},
 };
 const AREAS = [["heute", "Heute"], ["tipps", "Top-Tipps"], ["experte", "Experte"], ["analyse", "Analyse"], ["quoten", "Quoten"], ["mehr", "Mehr"]];
-const SUBS = { experte: [["tipps", "Sicher"], ["value", "Value"], ["schein", "Schein"], ["zeugnis", "Zeugnis"]], analyse: [["spiel", "Spiel"], ["fussball", "Fußball"], ["nfl", "NFL"], ["teams", "Teams"], ["werkzeuge", "Werkzeuge"]], quoten: [["rechner", "Rechner"], ["tracker", "Tracker"], ["log", "Prognose-Log"]], mehr: [["anleitung", "Anleitung"], ["daten", "Daten & Live"], ["methodik", "Methodik"]] };
+const SUBS = { experte: [["tipps", "Sicher"], ["spiele", "Je Spiel"], ["value", "Value"], ["schein", "Schein"], ["zeugnis", "Zeugnis"]], analyse: [["spiel", "Spiel"], ["fussball", "Fußball"], ["nfl", "NFL"], ["teams", "Teams"], ["werkzeuge", "Werkzeuge"]], quoten: [["rechner", "Rechner"], ["tracker", "Tracker"], ["log", "Prognose-Log"]], mehr: [["anleitung", "Anleitung"], ["daten", "Daten & Live"], ["methodik", "Methodik"]] };
 
 /* ============================ Kleine Helfer ============================ */
 function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms); }
@@ -139,6 +140,25 @@ function installHint() {
   if (!ios || standalone || S.ui.installHide) return "";
   return `<div class="callout"><b>Als App installieren:</b> in Safari auf „Teilen“ tippen, dann „Zum Home-Bildschirm“. <button class="btn quiet sm" data-act="hideInstall">Ausblenden</button></div>`;
 }
+/* ---------- Teamsuche, Favoriten, Linienbewegungen (1.7.0) ---------- */
+const favs = () => (S.settings.favs = S.settings.favs || []);
+const favName = (f) => { const [sp, ...r] = f.split(":"); const k = r.join(":"); return sp === "fb" ? S.model.fbNm(k) : nfN(k); };
+const favBtn = (f, name) => { const on = favs().includes(f); return `<button class="btn sm fav${on ? " on" : ""}" data-act="fav" data-v="${esc(f)}" aria-pressed="${on}" aria-label="${esc((on ? "Favorit entfernen: " : "Als Favorit merken: ") + name)}">${on ? "★" : "☆"} ${esc(name)}</button>`; };
+const nextGamesHtml = (f, max = 2) => { const gs = PL.gamesOf(f, S.model.GAMES, S.today, gDay).slice(0, max); return gs.length ? gs.map((g) => `<button class="lnk" data-act="open" data-id="${g.id}">${esc(S.model.fmtTs(g.ts) + " · " + gTitle(g))}</button>`).join("") : `<span class="hint">kein Spiel im Spielplan</span>`; };
+function teamSearchHtml() {
+  const q = S.ui.tq || ""; if (q.trim().length < 2) return `<p class="hint">Mindestens 2 Buchstaben, z. B. „Bayern“, „Arsenal“ oder „Lions“.</p>`;
+  const res = PL.searchTeams(q, S.model.FB_TM, S.model.NFL_NAMES, (lg) => (S.model.FB_LGM[lg] ? S.model.FB_LGM[lg].n : lg));
+  return res.length ? `<ul class="tlist">${res.map((t) => `<li><div class="tl-h"><b>${esc(t.name)}</b><small>${esc(t.sub)}</small>${favBtn(t.fav, "")}</div><div class="tl-g">${nextGamesHtml(t.fav)}</div></li>`).join("")}</ul>` : `<p class="hint">Kein Team gefunden.</p>`;
+}
+function favsFold() {
+  const f = favs(); const list = f.length ? `<ul class="tlist">${f.map((x) => `<li><div class="tl-h"><b>★ ${esc(favName(x))}</b>${favBtn(x, "")}</div><div class="tl-g">${nextGamesHtml(x, 3)}</div></li>`).join("")}</ul>` : `<p class="hint">Noch keine Favoriten: Team suchen und ☆ antippen (oder in Analyse › Spiel). Gespeichert nur auf diesem Gerät.</p>`;
+  return fold("Teams und Favoriten" + (f.length ? ` (${f.length})` : ""), `${list}${field("Team suchen", `<input id="f-tsearch" type="search" autocomplete="off" value="${esc(S.ui.tq || "")}" placeholder="Teamname">`)}<div id="tsres">${teamSearchHtml()}</div>`, { id: "favs", open: f.length > 0 });
+}
+function movesFold() {
+  const rows = topRows().filter((r) => gDay(r.g) >= S.today).map((r) => ({ key: r.g.sp === "fb" ? C.fbKey(r.g) : C.nflKey(r.g), g: r.g }));
+  const mv = PL.lineMoves((S.auto && S.auto.predlog) || [], rows, S.model.NFL_NAMES); if (!mv.length) return "";
+  return fold(`Linien stark bewegt (${mv.length})`, `<ul class="tlist">${mv.slice(0, 15).map((m) => `<li><div class="tl-h"><b>${esc(gTitle(m.g))}</b><small>${esc(S.model.fmtTs(m.g.ts))}</small></div><div class="tl-g"><span>${esc(m.txt)}</span><button class="lnk" data-act="open" data-id="${m.g.id}">Analyse</button></div></li>`).join("")}</ul><p class="hint">Vergleich mit dem ersten Stand, den die Pipeline protokolliert hat (alle 3 Stunden). Schwellen: Fußball ab ${Math.round(PL.MOVE.fbPp * 100)} Prozentpunkten beim 1X2, NFL Spread ab ${D(PL.MOVE.nflSpread, 1)} Punkten oder über 3/7, Total ab ${PL.MOVE.nflTotal} Punkten. Eine starke Bewegung heißt oft: neue Info (Ausfall, Aufstellung, Wetter) – vor einer Wette prüfen. Kein Push, nur Hinweis in der App.</p>`, { id: "moves", tag: "Hinweis" });
+}
 function viewHeute() {
   const rowsAll = topRows(); const days = gameDays(); const day = S.ui.day; const cnt = (d) => rowsAll.filter((r) => r.g.ts.slice(0, 10) === d).length;
   let rows = rowsAll.filter((r) => r.g.ts.slice(0, 10) === day); const cs = comps(rows); if (S.ui.dcomp !== "alle" && !cs.includes(S.ui.dcomp)) S.ui.dcomp = "alle"; if (S.ui.dcomp !== "alle") rows = rows.filter((r) => r.g.comp === S.ui.dcomp);
@@ -147,7 +167,7 @@ function viewHeute() {
   const body = rows.length === 0 ? `<div class="empty"><div>Für ${esc(dLong(day))} sind im Spielplan keine Spiele${S.ui.dcomp !== "alle" ? " dieses Wettbewerbs" : ""}.</div>${days.length ? `<div class="row"><button class="btn primary" data-act="day" data-v="${days[0]}">Zum ersten Spieltag (${dLbl(days[0])})</button></div>` : ""}</div>`
     : S.ui.dgroup && so === "time" ? cs.filter((c) => rows.some((r) => r.g.comp === c)).map((c) => { const rr = rows.filter((r) => r.g.comp === c); return `<section><div class="group-h"><h2>${esc(S.model.compName(c))}</h2><span>${rr.length} ${rr.length === 1 ? "Spiel" : "Spiele"}</span></div><div class="cards">${rr.map((r) => cardHtml(r, r.g.ts.slice(11, 16) + " Uhr")).join("")}</div></section>`; }).join("")
     : `<div class="cards">${rows.map((r) => cardHtml(r, r.g.ts.slice(11, 16) + " Uhr")).join("")}</div>`;
-  return `${header("Heute", esc(day === S.today ? "Heute · " + dLong(day) : dLong(day)) + " · Zeiten in MEZ")}<div class="stack">${installHint()}${T.autoLine()}
+  return `${header("Heute", esc(day === S.today ? "Heute · " + dLong(day) : dLong(day)) + " · Zeiten in MEZ")}<div class="stack">${installHint()}${T.autoLine()}${movesFold()}${favsFold()}
   <div class="row"><button class="btn grow" data-act="dshift" data-v="-1">‹ Vortag</button><button class="btn grow ${day === S.today ? "" : "primary"}" data-act="day" data-v="${S.today}">Heute</button><button class="btn grow" data-act="dshift" data-v="1">Folgetag ›</button></div>
   <div class="chips">${days.map((d) => `<button class="chip" data-act="day" data-v="${d}" aria-pressed="${d === day}">${dLbl(d)} (${cnt(d)})</button>`).join("")}</div>
   ${seg([["time", "Uhrzeit"], ["top", "Sicherster Tipp"], ["edge", "Value"]], so, "dsort")}
@@ -261,7 +281,7 @@ function viewSpiel() {
   const rows = topRows().filter((r) => r.g.ts.slice(0, 10) >= S.today); const cs = comps(rows);
   let r = selRow(rows); if (!r) return `${header("Analyse", "")}<div class="stack">${subnav("analyse")}<div class="empty">Keine anstehenden Spiele im Spielplan.</div></div>`;
   const pick = sel("f-pick", cs.map((c) => ({ group: S.model.compName(c), items: rows.filter((x) => x.g.comp === c).map((x) => [x.g.id, S.model.fmtTs(x.g.ts) + " · " + gTitle(x.g)]) })), r.g.id);
-  return `${header("Analyse", "Detailprognose")}<div class="stack">${subnav("analyse")}${field("Spiel wählen", pick)}${r.g.sp === "fb" ? detailFb(r.g, r.g.h, r.g.a, "auto", true) : detailNfl(r)}</div>`;
+  return `${header("Analyse", "Detailprognose")}<div class="stack">${subnav("analyse")}${field("Spiel wählen", pick)}<div class="row favrow">${favBtn(r.g.sp + ":" + r.g.h, r.g.sp === "fb" ? S.model.fbNm(r.g.h) : nfN(r.g.h))}${favBtn(r.g.sp + ":" + r.g.a, r.g.sp === "fb" ? S.model.fbNm(r.g.a) : nfN(r.g.a))}</div>${r.g.sp === "fb" ? detailFb(r.g, r.g.h, r.g.a, "auto", true) : detailNfl(r)}</div>`;
 }
 function fbTeamOpts() { const m = S.model; const byLg = {}; Object.keys(m.FB_TM).forEach((k) => { const t = m.FB_TM[k]; (byLg[t.lg] = byLg[t.lg] || []).push([k, t.n]); }); return Object.keys(byLg).sort().map((lg) => ({ group: (m.FB_LGM[lg] ? m.FB_LGM[lg].n : lg), items: byLg[lg].sort((a, b) => (a[1] < b[1] ? -1 : 1)) })); }
 async function viewWerkzeuge() { return `${header("Analyse", "Werkzeuge: Faktoren, Fit, eSports, Lernschleife")}<div class="stack">${subnav("analyse")}${await T.views.werkzeuge()}</div>`; }
@@ -428,6 +448,7 @@ async function onClick(e) {
     case "refresh": liveRefresh(true); break;
     case "toggle": { const id = idOf(b); if (S.open.has(id)) S.open.delete(id); else S.open.add(id); const el = b.closest(".card"); const c = S.ctx.get(id); if (c && el) { const t = document.createElement("div"); t.innerHTML = cardHtml(...c); const n = t.firstElementChild; el.replaceWith(n); animateBars(n); n.querySelector("[data-act=toggle]").focus({ preventScroll: true }); } break; }
     case "open": nav("#/analyse/spiel/" + idOf(b)); break;
+    case "fav": { S.settings.favs = PL.toggleFav(favs(), v); await S.store.set("settings", S.settings); toast(favs().includes(v) ? "Als Favorit gemerkt" : "Favorit entfernt"); render(); break; }
     case "day": u.day = v; render(); break;
     case "dshift": { const days = gameDays(); const i = days.indexOf(u.day); const j = clamp((i < 0 ? 0 : i) + Number(v), 0, days.length - 1); u.day = days[j]; render(); break; }
     case "dsort": u.dsort = v; render(); break; case "tsort": u.tsort = v; render(); break; case "trange": u.trange = v; render(); break; case "tsp": u.tsp = v; render(); break; case "pday": u.pickDay = v; render(); break;
@@ -485,7 +506,7 @@ async function boot() {
     await render(); window.__app = { S, M, LV, C, T, render, liveRefresh, version: APP_VERSION }; document.documentElement.dataset.ready = "1";
   } catch (e) { $("#app").innerHTML = `<div class="empty"><h2>Start fehlgeschlagen</h2><div>${esc(e.message)}</div><button class="btn primary" onclick="location.reload()">Neu laden</button></div>`; console.error(e); return; }
   $("#app").addEventListener("click", onClick); $("#tabbar").addEventListener("click", onClick); document.addEventListener("change", onChange);
-  document.addEventListener("input", (e) => { if (T.onInput(e)) return; if (/^(cv|mg|kl|cb)-/.test(e.target.id || "")) calcUpdate(); });
+  document.addEventListener("input", (e) => { if (e.target.id === "f-tsearch") { S.ui.tq = e.target.value; const el = document.getElementById("tsres"); if (el) el.innerHTML = teamSearchHtml(); return; } if (T.onInput(e)) return; if (/^(cv|mg|kl|cb)-/.test(e.target.id || "")) calcUpdate(); });
   document.addEventListener("toggle", (e) => { const d = e.target; if (d.matches && d.matches("details[data-fold]")) S.foldState[d.dataset.fold] = d.open; }, true);
   window.addEventListener("hashchange", () => { parseRoute(); render(); });
   window.addEventListener("online", () => { S.online = true; render(); }); window.addEventListener("offline", () => { S.online = false; render(); });

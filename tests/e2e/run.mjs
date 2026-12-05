@@ -390,6 +390,56 @@ test("NFL-Teamvergleich DET @ ATL: Werte, Ränge, Vorteile, erwartete Teampunkte
   const exp = await p.evaluate(() => { const r = [...document.querySelectorAll(".cmp-row")].find((x) => /Modell \(mit Markt/.test(x.innerText)); return r ? [...r.querySelectorAll(".cv b")].map((b) => parseFloat(b.textContent.replace(",", "."))) : null; }); assert(exp && exp[0] > exp[1] && exp[0] + exp[1] > 50 && exp[0] + exp[1] < 56, "erwartete Punkte " + exp);
   const over = await p.evaluate(() => [...document.querySelectorAll(".cmp-row")].filter((r) => r.scrollWidth > r.clientWidth + 1).length); eq(over, 0, "Zeilen laufen über"); await noScroll(p, "Teamvergleich"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
+/* ---------- Experte › Je Spiel (1.7.0) ---------- */
+test("Experte › Je Spiel: alle Märkte je Spiel mit Ampel (gut → schlecht), Sortierung, Zusatzmärkte Ecken/Gelbe/Halbzeit, Beleg – ohne Überlauf", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/experte/spiele"); await p.waitForSelector(".xgame");
+  await p.click('.chip[data-v="all"]').catch(() => {}); await p.waitForSelector(".xgame");
+  const n = await p.locator(".xgame").count(); assert(n >= 10, "Spiele " + n);
+  // erstes Fußballspiel der Premier League aufklappen
+  const idx = await p.evaluate(() => [...document.querySelectorAll(".xgame")].findIndex((d) => /Premier League/.test(d.querySelector("summary").textContent)));
+  assert(idx >= 0, "PL-Spiel"); const g = p.locator(".xgame").nth(idx); await g.locator("summary").click(); await p.waitForTimeout(150);
+  const rows = await g.locator(".xrow").count(); assert(rows === 8, "8 Beine sichtbar: " + rows);
+  const ord = await g.evaluate((d) => [...d.querySelectorAll(".xrow")].map((r) => (r.classList.contains("amp-g") ? 0 : r.classList.contains("amp-y") ? 1 : 2))); assert(ord.every((v, i) => !i || v >= ord[i - 1]), "Ampel-Reihenfolge " + ord);
+  await g.locator('[data-act="xall"]').click(); await p.waitForTimeout(200); const g2 = p.locator(".xgame").nth(idx); assert(await g2.evaluate((d) => d.open), "bleibt offen");
+  const txt = await g2.textContent(); assert(/Ecken/.test(txt) && /Gelbe Karten/.test(txt) && /Halbzeit:/.test(txt) && /lohnt ab/.test(txt) && /fair/.test(txt), "Zusatzmärkte und Kennzahlen");
+  const all = await g2.evaluate((d) => [...d.querySelectorAll(".xrow")].map((r) => (r.classList.contains("amp-g") ? 0 : r.classList.contains("amp-y") ? 1 : 2))); assert(all.length > 30 && all.every((v, i) => !i || v >= all[i - 1]), "alle Märkte sortiert: " + all.length);
+  // Sortierung nach Quote: innerhalb Grün fallende faire Quote
+  await p.click('[data-act="xsort"][data-v="quote"]'); await p.waitForTimeout(200); const g3 = p.locator(".xgame").nth(idx);
+  const fair = await g3.evaluate((d) => [...d.querySelectorAll(".xrow.amp-g")].map((r) => parseFloat(r.querySelectorAll(".xrn b")[1].textContent.replace(",", ".")))); assert(fair.every((v, i) => !i || v <= fair[i - 1] + 1e-9), "Quote absteigend " + fair);
+  await p.click('[data-act="xsort"][data-v="ev"]'); await p.waitForTimeout(150);
+  await p.locator("details[data-fold=xamp] summary").click(); const ev = await p.locator("details[data-fold=xamp]").textContent(); assert(/untere Spanne/.test(ev) && /Kalibrierfehler Ecken/.test(ev), "Schwellen erklärt");
+  const over = await p.evaluate(() => [...document.querySelectorAll(".xrow, .xgame summary")].filter((r) => r.scrollWidth > r.clientWidth + 1).length); eq(over, 0, "Überlauf"); await noScroll(p, "Je Spiel");
+  await g3.screenshot({ path: path.join(SCREENS, "18-experte-je-spiel.png") }).catch(() => {}); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+/* ---------- Teamsuche, Favoriten, Linienbewegungen, Teilen (1.7.0) ---------- */
+test("Teamsuche und Favoriten: suchen (ohne Umlaut), ☆ merken, auf Heute mit nächstem Spiel, in Analyse umschalten, bleibt nach Neuladen", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/heute"); await p.locator("details[data-fold=favs] summary").click();
+  await p.fill("#f-tsearch", "chelsea"); await p.waitForSelector("#tsres .tlist li"); const t = await p.locator("#tsres").textContent(); assert(/Chelsea/.test(t) && /Premier League/.test(t) && /Crystal Palace/.test(t), "Treffer mit nächstem Spiel: " + t.slice(0, 200));
+  assert(await p.evaluate(() => document.activeElement && document.activeElement.id === "f-tsearch"), "Fokus bleibt im Suchfeld");
+  await p.locator('#tsres [data-act="fav"]').first().click(); await p.waitForFunction(() => /★ Chelsea/.test(document.querySelector("details[data-fold=favs]").textContent)); const f = await p.locator("details[data-fold=favs]").textContent(); assert(/★ Chelsea/.test(f), "Favorit gelistet");
+  await p.locator('details[data-fold=favs] .tlist [data-act="open"]').first().click(); await p.waitForSelector(".favrow"); assert(/★ Chelsea/.test(await p.locator(".favrow").textContent()), "Stern in Analyse aktiv");
+  await p.locator('.favrow [data-act="fav"]').nth(1).click(); await p.waitForTimeout(150); eq(await p.evaluate(() => window.__app.S.settings.favs.length), 2, "zweiter Favorit");
+  await p.reload(); await p.waitForSelector("html[data-ready]"); eq(await p.evaluate(() => window.__app.S.settings.favs.length), 2, "gespeichert");
+  await p.evaluate(() => { location.hash = "#/heute"; }); await p.waitForSelector("details[data-fold=favs]"); await p.fill("#f-tsearch", "lions"); await p.waitForSelector("#tsres .tlist li"); assert(/Detroit/.test(await p.locator("#tsres").textContent()), "NFL-Suche");
+  await noScroll(p, "Favoriten"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Linien stark bewegt: Hinweis auf Heute aus dem Prognose-Log (Fußball-1X2, NFL-Spread über 3)", async () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(FX, "data", "predlog.json"), "utf8"));
+  const ctx0 = await newCtx({ auto: true }); const p0 = await open(ctx0, AU, "#/heute");
+  const g = await p0.evaluate(() => { const G = window.__app.S.model.GAMES; const f = G.find((g) => g.sp === "fb" && g.odds && g.odds.length === 3 && g.ts.slice(0, 10) >= "2026-12-02"); const n = G.find((g) => g.sp === "nfl" && g.mk !== null && g.mk !== undefined); return { f: { key: "fb|" + f.ts + "|" + f.h + "|" + f.a, odds: f.odds }, n: { key: "nfl|" + n.ts + "|" + n.h + "|" + n.a, mk: n.mk, tot: n.tot } }; }); await ctx0.close();
+  const preds = [...fx.preds.filter((x) => x.key !== g.f.key && x.key !== g.n.key), { key: g.f.key, sp: "fb", odds0: g.f.odds.map((o, i) => (i === 0 ? o * 1.5 : o * 0.8)) }, { key: g.n.key, sp: "nfl", m0: g.n.mk + 2.5, t0: g.n.tot }];
+  const ctx = await newCtx({ auto: true, predlog: { ...fx, preds } }); const p = await open(ctx, AU, "#/heute"); await p.waitForSelector("details[data-fold=moves]");
+  await p.locator("details[data-fold=moves] summary").click(); const t = await p.locator("details[data-fold=moves]").textContent(); assert(/Heimsieg \d+ % → \d+ %/.test(t) && /Spread/.test(t) && /Kein Push/.test(t), "Hinweise: " + t.slice(0, 300));
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Schein teilen: Text in die Zwischenablage (ohne Web Share), Bild als PNG", async () => {
+  const ctx = await newCtx({ auto: true }); await ctx.grantPermissions(["clipboard-read", "clipboard-write"]); const p = await open(ctx, AU, "#/experte/tipps"); await p.click('.chip[data-v="all"]').catch(() => {}); await p.waitForSelector(".xtip");
+  await p.locator('.xtip [data-act="xadd"]').first().click(); await p.locator('.xtip [data-act="xadd"]').nth(1).click(); await p.evaluate(() => { location.hash = "#/experte/schein"; }); await p.waitForSelector('[data-act="xshare"]');
+  await p.evaluate(() => { try { Object.defineProperty(navigator, "share", { value: undefined, configurable: true }); } catch (e) {} });
+  await p.click('[data-act="xshare"][data-v="text"]'); await p.waitForTimeout(300); const clip = await p.evaluate(() => navigator.clipboard.readText()); assert(/Mein Schein/.test(clip) && /1\. /.test(clip) && /2\. /.test(clip) && /Trefferchance gesamt/.test(clip) && /keine Gewinngarantie/.test(clip), "Text: " + clip);
+  const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 5000 }), p.click('[data-act="xshare"][data-v="img"]')]); assert(/schein\.png/.test(dl.suggestedFilename()), "PNG");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
 /* ---------- Fußball-Teamvergleich (1.7.0) ---------- */
 test("Fußball-Teamvergleich: Tabelle, Form, xG, Schüsse, Ecken, Karten, Halbzeit, Elo, Kontext, ehrlich „nicht verfügbar“ – ohne Überlauf", async () => {
   const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/analyse");

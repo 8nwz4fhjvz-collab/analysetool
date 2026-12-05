@@ -133,7 +133,9 @@ for lg, (games, src, det) in LEAGUES.items():
         tab.append((b['pts'], sum(r['gf'] - r['ga'] for r in L), sum(r['gf'] for r in L), t))
     tab.sort(reverse=True); N = len(tab); pos = {t: i + 1 for i, (_, _, _, t) in enumerate(tab)}
     pts = [p for p, _, _, _ in tab]; relN = 3 if N >= 16 else 2
-    if N >= 8: tables[lg] = dict(n=N, p1=pts[0], p4=pts[3], p5=pts[4], safe=pts[N - relN - 1], rel=pts[N - relN], relN=relN, gp=round(sum(1 for _ in games) * 2 / N, 1), games=2 * (N - 1))
+    dg = [g for g in games if g.get('c') and g['c'][0] is not None and g['c'][1] is not None and g.get('y') and g['y'][0] is not None and g['y'][1] is not None]
+    det_avg = dict(nDet=len(dg), chH=round(sum(g['c'][0] for g in dg) / len(dg), 3), chA=round(sum(g['c'][1] for g in dg) / len(dg), 3), yH=round(sum(g['y'][0] for g in dg) / len(dg), 3), yA=round(sum(g['y'][1] for g in dg) / len(dg), 3)) if det and len(dg) >= 40 else {}
+    if N >= 8: tables[lg] = dict(**det_avg, n=N, p1=pts[0], p4=pts[3], p5=pts[4], safe=pts[N - relN - 1], rel=pts[N - relN], relN=relN, gp=round(len(games) * 2 / N, 1), games=2 * (N - 1))
     for t in names:
         L = rows_for(games, t); b = block(L); l5 = L[-5:]; hm = [r for r in L if r['home']]; aw = [r for r in L if not r['home']]
         T = dict(lg=lg, n=N, pos=pos[t], **b, gd=sum(r['gf'] - r['ga'] for r in L), form=''.join(res(r) for r in l5),

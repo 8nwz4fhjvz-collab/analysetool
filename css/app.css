@@ -234,3 +234,21 @@ table.heatt th, table.heatt td { padding-right: 5px; } table.heatt td.hc { paddi
 .chip[aria-pressed="true"] .n { background: color-mix(in srgb, var(--on-accent) 22%, transparent); color: var(--on-accent); }
 .daypick input[type="date"] { min-height: 44px; width: 100%; }
 .hint.xjump { margin-top: -2px; }
+/* Experte › Je Spiel (1.7.0) */
+.xgame summary { align-items: center; gap: 8px; } .xgs { display: flex; flex-direction: column; min-width: 0; gap: 1px; } .xgs b { font-size: 15px; overflow-wrap: anywhere; } .xgs small { font-size: 11.5px; color: var(--text3); font-weight: 500; overflow-wrap: anywhere; }
+.xcnt { display: inline-flex; align-items: center; gap: 3px; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--text2); flex: 0 0 auto; margin-left: auto; } .xcnt .dot { margin-left: 4px; }
+.xlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.xrow { border: 1px solid var(--line); border-left: 4px solid var(--n); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.xrow.amp-g { border-left-color: var(--g); } .xrow.amp-y { border-left-color: var(--y); } .xrow.amp-r { border-left-color: var(--r); }
+.xrh { display: flex; align-items: center; gap: 7px; min-width: 0; } .xrh b { font-size: 14.5px; overflow-wrap: anywhere; flex: 1 1 auto; min-width: 0; } .xrl { font-size: 11.5px; color: var(--text3); flex: 0 0 auto; }
+.xrn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; color: var(--text2); } .xrn b { color: var(--text); font-variant-numeric: tabular-nums; }
+.xrw { font-size: 12px; color: var(--text3); line-height: 1.35; overflow-wrap: anywhere; }
+.xrow .btn.sm { margin-left: auto; min-height: 40px; padding: 4px 12px; font-size: 13px; }
+/* Teams, Favoriten, Linienbewegungen (1.7.0) */
+.tlist { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tlist li { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tl-h { display: flex; align-items: center; gap: 8px; min-width: 0; } .tl-h b { overflow-wrap: anywhere; min-width: 0; } .tl-h small { color: var(--text3); font-size: 12px; } .tl-h .fav { margin-left: auto; }
+.tl-g { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; color: var(--text2); min-width: 0; } .tl-g span { overflow-wrap: anywhere; }
+.lnk { background: none; border: 0; padding: 8px 0; min-height: 40px; color: var(--accent); font: inherit; font-size: 13px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.btn.fav { min-width: 44px; } .btn.fav.on { color: var(--y); border-color: var(--y); }
+.favrow { flex-wrap: wrap; } .favrow .btn { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
