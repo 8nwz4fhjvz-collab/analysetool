@@ -1,0 +1,28 @@
+# Einmaliger Erreichbarkeitstest der Quoten-Quellen von GitHub-Runnern (wird nach der Auswertung wieder entfernt).
+name: Probe Quoten
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/probe-odds.yml"]
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Quellen abfragen
+        run: |
+          UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36'
+          t(){ n=$1; u=$2; code=$(curl -sS -m 25 --compressed -A "$UA" -H 'Accept: application/json' -o /tmp/p.out -w '%{http_code} %{size_download}B' "$u" 2>&1 | tail -1); echo "PROBE $n -> $code | $(head -c 70 /tmp/p.out | tr '\n' ' ' | tr -cd '[:print:]')"; }
+          t kambi_unibet_list 'https://eu-offering-api.kambicdn.com/offering/v2018/ub/listView/football/germany/bundesliga.json?lang=de_DE&market=DE&client_id=2&channel_id=1&ncid=1&useCombined=true'
+          t kambi_unibet_event 'https://eu-offering-api.kambicdn.com/offering/v2018/ub/betoffer/event/1028230627.json?lang=de_DE&market=DE&client_id=2&channel_id=1&ncid=1'
+          t betano_league 'https://www.betano.de/api/sport/fussball/deutschland/bundesliga/216/?req=la,s,stnf,c,mb'
+          t bovada_ref 'https://www.bovada.lv/services/sports/event/coupon/events/A/description/football/nfl?preMatchOnly=true&marketFilterId=def'
+          t tipico_site 'https://sports.tipico.de/de'
+          t bwin_cds 'https://sports.bwin.de/cds-api/bettingoffer/fixtures?x-bwin-accessid=NmFjNmUwZjItMjRiMS00ZmZmLWEwZWMtMDQwYmY0ZjM5NTdl&lang=de&country=DE&fixtureTypes=Standard&state=Latest&sportIds=4&competitionIds=43&take=5'
+          t interwetten 'https://www.interwetten.com/'
+          t bet365 'https://www.bet365.de/'
+          t sportwetten_de 'https://www.sportwetten.de/'
+          t betathome 'https://sports.bet-at-home.com/'
+          t sg_casino 'https://www.sg.casino/'
+          t oddsportal 'https://www.oddsportal.com/'
