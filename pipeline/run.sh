@@ -14,6 +14,7 @@ step "Fit (Dixon-Coles, Maximum Likelihood, Zeitzerfall, Shrinkage)"; ( cd data/
 step "Fussball-Spielplan"; python3 fb_build.py
 step "NFL"; python3 nfl_build.py && node nfl_elo.ts; python3 nfl_extras.py | head -1
 step "NFL-Teamvergleich (Punkte, Yards, EPA, ATS, H2H)"; python3 nfl_team.py || echo "nfl_team.py fehlgeschlagen (Teamvergleich bleibt leer)"
+step "Fussball-Teamvergleich (Tabelle, Tore, xG, Schuesse, Ecken, Karten, Halbzeit, Elo, H2H)"; python3 fb_team.py || echo "fb_team.py fehlgeschlagen (Teamvergleich bleibt beim alten Stand)"
 python3 results_index.py data/raw work/results_index_new.json work/espn_results.json
 python3 diff_report.py
 python3 embed.py | head -1

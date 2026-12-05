@@ -90,6 +90,7 @@ for (const g of FBG) {
   let odds = null; if (g.odds && g.odds.length === 3) { odds = { o: g.odds, src: "football-data" }; c.odds++; } else { const e = espnOdds.get(g.h + "|" + g.a); if (e) { odds = { o: e, src: "ESPN/DraftKings" }; c.oddsEspn++; } }
   fb[key] = { f, wx, inj, odds, na: Object.keys(f).length };
 }
+{ const ft = rj(WORK + "/fb_team.json", null); if (ft && ft.teams && Object.keys(ft.teams).length > 50) { wj(DATA + "/fb_team.json", ft); console.log(`fb_team.json: ${Object.keys(ft.teams).length} Teams, H2H ${Object.keys(ft.h2h || {}).length}`); } else console.log("fb_team.json: keine neuen Daten (alter Stand bleibt)"); }
 const nflTeam = rj(WORK + "/nfl_team.json", null); { const n = nflTeam ? Object.keys(nflTeam.teams).length : 0; const pb = nflTeam ? Object.values(nflTeam.teams).filter((t) => t.pbp).length : 0; note("nfl_team", "NFL-Teamvergleich (nflverse games.csv, stats_team_week, play_by_play)", n >= 30 && pb >= 30, nflTeam ? `${n} Teams, Play-by-Play-Daten für ${pb}, H2H ${Object.keys(nflTeam.h2h).length} Paarungen, Saison ${nflTeam.season}` : "nicht erzeugt", n); }
 const nflOut = {}; for (const g of NFLG) { const f = {}; const st = nflStats; const q1 = qb[g.h], q2 = qb[g.a]; if (q1 && q2) { f.qb_h = q1.p; f.qb_a = q2.p; }
   if (st && st[g.h] && st[g.a]) { f.epa_h = st[g.h].epa; f.epa_a = st[g.a].epa; f.pace_h = r1(st[g.h].plays - 63); f.pace_a = r1(st[g.a].plays - 63); f.to_h = st[g.h].to; f.to_a = st[g.a].to; }

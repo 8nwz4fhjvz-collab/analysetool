@@ -28,7 +28,7 @@ async function newCtx(o = {}) {
   // Standard: ohne Auto-Daten (alte Tests prüfen das manuelle Verhalten); newCtx({ auto: true }) liefert Auto-Daten, Prognose-Log und Lernstand.
   // Deterministisch: feste Uhrzeit (Seite) und eingefrorene Daten-Dateien (Snapshot, Auto-Daten, Lernstand) aus tests/fixtures/data, damit die Tests nicht mit dem Datum altern.
   await ctx.clock.setFixedTime(o.now || FIXED);
-  await ctx.route(/\/data\/(snapshot|auto|learn|predlog|results|esports_battle|expert_bt)\.json(\?.*)?$/, (route) => { const n = route.request().url().match(/\/data\/(\w+)\.json/)[1]; if (o.predlog && n === "predlog") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(o.predlog) }); const f = path.join(FX, "data", n + ".json"); if (!o.auto && n !== "snapshot") return route.fulfill({ status: 204, body: "" }); return route.fulfill({ status: 200, contentType: "application/json", body: fs.readFileSync(f) }); });
+  await ctx.route(/\/data\/(snapshot|auto|learn|predlog|results|esports_battle|expert_bt|fb_team)\.json(\?.*)?$/, (route) => { const n = route.request().url().match(/\/data\/(\w+)\.json/)[1]; if (o.predlog && n === "predlog") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(o.predlog) }); const f = path.join(FX, "data", n + ".json"); if (!o.auto && n !== "snapshot") return route.fulfill({ status: 204, body: "" }); return route.fulfill({ status: 200, contentType: "application/json", body: fs.readFileSync(f) }); });
   return ctx;
 }
 // Headless-Chromium sendet "HeadlessChrome" in den Client-Hints (sec-ch-ua). ESPN beantwortet das mit 403/Verbindungsabbruch.
@@ -389,6 +389,26 @@ test("NFL-Teamvergleich DET @ ATL: Werte, Ränge, Vorteile, erwartete Teampunkte
   assert(await p.locator(".cmp .cv.adv").count() >= 15, "Vorteilszeilen grün"); const hd = await p.locator(".cmp-head").innerText(); assert(/Detroit/.test(hd.split("\n")[0]) && /Atlanta/.test(hd), "Gast links, Heim rechts: " + hd);
   const exp = await p.evaluate(() => { const r = [...document.querySelectorAll(".cmp-row")].find((x) => /Modell \(mit Markt/.test(x.innerText)); return r ? [...r.querySelectorAll(".cv b")].map((b) => parseFloat(b.textContent.replace(",", "."))) : null; }); assert(exp && exp[0] > exp[1] && exp[0] + exp[1] > 50 && exp[0] + exp[1] < 56, "erwartete Punkte " + exp);
   const over = await p.evaluate(() => [...document.querySelectorAll(".cmp-row")].filter((r) => r.scrollWidth > r.clientWidth + 1).length); eq(over, 0, "Zeilen laufen über"); await noScroll(p, "Teamvergleich"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+/* ---------- Fußball-Teamvergleich (1.7.0) ---------- */
+test("Fußball-Teamvergleich: Tabelle, Form, xG, Schüsse, Ecken, Karten, Halbzeit, Elo, Kontext, ehrlich „nicht verfügbar“ – ohne Überlauf", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/analyse");
+  const id = await p.evaluate(() => { const G = window.__app.S.model.GAMES; const g = G.find((g) => g.sp === "fb" && /^E0\|/.test(g.h) && /^E0\|/.test(g.a) && g.odds && g.odds.length === 3) || G.find((g) => g.sp === "fb" && /^(E0|BL1|I1|SP1)\|/.test(g.h)); return g.id; });
+  await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, id); await p.waitForSelector("details[data-fold=fbcmp] .cmp");
+  const t = await p.locator("details[data-fold=fbcmp]").textContent();
+  for (const re of [/Teamvergleich/, /Erwartete Tore in diesem Spiel/, /Reines Modell/, /Tabelle: Punkte/, /Punkte pro Spiel/, /Form, letzte 5/, /Tordifferenz/, /Elo-Rating/, /Modellstärke/, /Tore pro Spiel/, /Gegentore/, /Heimspiele/, /Auswärtsspiele/, /Zu-null/, /Beide treffen/, /xG pro Spiel/, /Schüsse pro Spiel/, /Ecken pro Spiel/, /Gelbe Karten/, /Fouls/, /Führung zur Pause/, /Tabellensituation/, /Nicht verfügbar/, /Ballbesitz/, /#\d+ von 20/, /football-data/]) assert(re.test(t), "fehlt: " + re);
+  assert(await p.locator("details[data-fold=fbcmp] .cv.adv").count() >= 8, "Vorteile grün"); const hd = await p.locator("details[data-fold=fbcmp] .cmp-head").innerText(); assert(/Heim/.test(hd.split("\n").slice(0, 2).join(" ")), "Heim links: " + hd);
+  const over = await p.evaluate(() => [...document.querySelectorAll(".cmp-row")].filter((r) => r.scrollWidth > r.clientWidth + 1).length); eq(over, 0, "Zeilen laufen über"); await noScroll(p, "Fußball-Teamvergleich");
+  await p.locator("details[data-fold=fbcmp]").screenshot({ path: path.join(SCREENS, "17-fb-teamvergleich.png") }); eq(p.errs.length, 0, "Fehler " + p.errs);
+  // 3. Liga: keine Detailwerte -> ehrlich benannt
+  const id3 = await p.evaluate(() => { const g = window.__app.S.model.GAMES.find((g) => g.sp === "fb" && /^BL3\|/.test(g.h) && /^BL3\|/.test(g.a)); return g ? g.id : null; });
+  if (id3) { await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, id3); await p.waitForFunction(() => /3\. Liga: keine freie Quelle|3\. Liga/.test((document.querySelector("details[data-fold=fbcmp]") || {}).textContent || "")); const t3 = await p.locator("details[data-fold=fbcmp]").textContent(); assert(/xG, Schüsse, Ecken, Karten, Fouls für 3\. Liga/.test(t3) && !/xG pro Spiel/.test(t3) && /Tore pro Spiel/.test(t3), "3. Liga ehrlich"); }
+  await ctx.close();
+});
+test("Fußball-Teamvergleich ohne Pipeline-Daten: Modellstärke und Hinweis, keine Fehler", async () => {
+  const ctx = await newCtx(); const p = await open(ctx, AU, "#/analyse"); const id = await p.evaluate(() => window.__app.S.model.GAMES.find((g) => g.sp === "fb" && /^BL1\|/.test(g.h)).id);
+  await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, id); await p.waitForSelector("details[data-fold=fbcmp] .cmp"); const t = await p.locator("details[data-fold=fbcmp]").innerText();
+  assert(/Modellstärke/.test(t) && /Teamdaten der Pipeline fehlen/.test(t), "Fallback"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
 test("NFL-Teamvergleich: ohne Pipeline-Daten nur Elo/Punkteschnitt mit Hinweis; freie NFL-Paarung zeigt den Vergleich", async () => {
   const ctx = await newCtx(); const p = await open(ctx, AU, "#/analyse"); const id = await atlId(p); await p.evaluate((i) => { location.hash = "#/analyse/spiel/" + i; }, id); await p.waitForSelector("details[data-fold=cmp] .cmp");

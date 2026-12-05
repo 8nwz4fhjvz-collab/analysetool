@@ -4,6 +4,7 @@ import * as M from "./model.js";
 import * as LV from "./live.js";
 import * as C from "./calc.js";
 import * as NC from "./nflcmp.js";
+import * as FC from "./fbcmp.js";
 import { createTools } from "./tools.js";
 import { createExpert } from "./expertui.js";
 
@@ -201,6 +202,7 @@ function detailFb(g, hk, ak, cmp, withOdds) {
   <div class="pills">${pill(ampVal(edge))}${pill(warn.length ? (warn.some((w) => w.indexOf("kein Team-Rating") >= 0) ? { t: "r", l: "Team ohne Rating" } : { t: "y", l: "Datenhinweis" }) : { t: "g", l: "Daten ok" })}</div>
   <div class="metrics"><div class="metric"><b>${P(o[bi], 0)}</b><span>Modell-Tipp</span><small>${esc(names[bi] === "Remis" ? "Remis" : "Sieg " + (bi === 0 ? m.fbNm(hk) : m.fbNm(ak)))}</small></div><div class="metric"><b>${D(lam.lh + lam.la, 2)}</b><span>Erwartete Tore</span><small>${D(lam.lh, 1)} : ${D(lam.la, 1)}</small></div><div class="metric"><b>${P(pO(2.5), 0)}</b><span>Über 2,5</span><small>fair ${odd(pO(2.5))}</small></div><div class="metric"><b>${P(btts, 0)}</b><span>Beide treffen</span><small>fair ${odd(btts)}</small></div></div>
   <button class="btn primary" data-act="savePred">Prognose speichern</button></section>
+  ${fbCompare(g, hk, ak, { fkey, lam, gr0, gr, mk })}
   <section class="sect" id="s-mk"><h2>Märkte</h2><div class="scroll-x"><table class="t"><thead><tr><th>Markt</th><th class="r">Wahrsch.</th><th class="r">Faire Quote</th></tr></thead><tbody>${o.map((p, i) => `<tr><td>${names[i]}</td><td class="r">${P(p)}</td><td class="r">${odd(p)}</td></tr>`).join("")}${mrows.map((r) => `<tr><td>${r[0]}</td><td class="r">${P(r[1])}</td><td class="r">${odd(r[1])}</td></tr>`).join("")}</tbody></table></div>${mk ? `<p class="hint">Alle Märkte kommen aus einer Verteilung: Die Ergebnismatrix ist auf das gemischte 1X2 umgewichtet (Backtest: Über-2,5-Log-Loss 0,6871 → 0,6853).</p>` : ""}</section>
   ${mk ? `<section class="sect"><h2>Modell gegen Markt</h2><div class="scroll-x"><table class="t"><thead><tr><th></th><th class="r">Quote</th><th class="r">Markt</th><th class="r">Roh</th><th class="r">Mix</th><th class="r">Value</th></tr></thead><tbody>${[0, 1, 2].map((i) => { const v = o[i] * odds[i] - 1; return `<tr><td>${names[i]}</td><td class="r">${D(odds[i], 2)}</td><td class="r">${P(mk[i])}</td><td class="r">${P(o0[i])}</td><td class="r">${P(o[i])}</td><td class="r">${pill(ampVal(v))}</td></tr>`; }).join("")}</tbody></table></div><p class="hint">Markt = Quoten der Quelle, Marge proportional entfernt. Roh = reines Modell (Edge bis ${SG(Math.max(...o0.map((p, i) => p * odds[i] - 1)) * 100, 0)} %, ungeprüft). Mix = ${Math.round(C.FB_BLEND.w * 100)} % Modell + ${Math.round((1 - C.FB_BLEND.w) * 100)} % Markt: ${fbBlendTxt()} Value und Wahrscheinlichkeiten oben beruhen auf dem Mix.</p></section>` : ""}
   ${T.heatFold(gr)}
@@ -210,6 +212,21 @@ function detailFb(g, hk, ak, cmp, withOdds) {
 }
 
 
+/** Teamvergleich Fußball (Anzeige): data/fb_team.json aus der Pipeline (football-data.co.uk, OpenLigaDB), Kontext aus den Auto-Faktoren. */
+function fbCompare(g, hk, ak, { fkey, lam, gr0, gr, mk }) {
+  const ft = S.fbTeam; const teams = FC.mergeTeams(ft, S.snap && S.snap.FB_T); const L = ft && ft.leagues ? ft.leagues : {};
+  const a = (S.autoFx || {})[fkey] || null; const f = a && a.f ? a.f : {}; const th = teams[hk], ta = teams[ak];
+  const mot = { h: th ? FC.tableSituation(th, L[th.lg]) : null, a: ta ? FC.tableSituation(ta, L[ta.lg]) : null };
+  const cmp = FC.buildCompare(teams, hk, ak, { rest: g && a ? { h: f.rest_h, a: f.rest_a } : {}, mot });
+  const exp = { raw: { h: lam.lh, a: lam.la }, model: mk ? FC.expGoals(gr) : null, market: mk ? FC.expGoals(M.rescaleGrid(gr0, mk)) : null };
+  const wx = a && a.wx ? `${D(a.wx.t, 0)} °C, Wind ${D(a.wx.wind, 0)} km/h, Regen ${D(a.wx.rain, 1)} mm (Open-Meteo)` : null;
+  const inj = a && a.inj ? { h: FC.injTxt(a.inj.h), a: FC.injTxt(a.inj.a) } : null;
+  const nm = (k) => k.split("|").slice(1).join("|"); const h2h = ft && ft.h2h ? FC.h2hSummary(ft.h2h[hk + "#" + ak] || ft.h2h[ak + "#" + hk], nm(hk), nm(ak)) : null;
+  const srcs = ft ? [...new Set([th, ta].filter((t) => t && t.lg && ft.src[t.lg]).map((t) => `${FC.LG_NAME[t.lg] || t.lg}: ${ft.src[t.lg]}`))].join("; ") : "";
+  const meta = ft ? `Quellen: ${srcs || "keine Ligadaten"}. Stand ${S.model.fmtTs(ft.generatedAt)} MEZ. Ränge innerhalb der eigenen Liga (1 = beste), grün = Vorteil. Tabellensituation vereinfacht (Platz 4 und letzte 2–3 Plätze). Elo aus den Ligaspielen seit 2023/24. Nur Anzeige, das Modell nutzt diese Werte nicht (außer Form, Ruhetage, Motivation, Wetter und Ausfällen wie bisher).` : "Teamdaten der Pipeline fehlen (offline oder noch nie geladen): angezeigt wird nur die Modellstärke aus dem Snapshot.";
+  const html = FC.compareHtml(cmp, { names: { h: S.model.fbNm(hk), a: S.model.fbNm(ak) }, exp, wx, inj, h2h, miss: FC.missing(th, ta, { inj, wx: !!wx, h2h: !!h2h }), meta });
+  return `<section class="sect" id="s-cmp">${fold("Teamvergleich", html, { id: "fbcmp", open: true, tag: cmp.advH + " : " + cmp.advA + " Vorteile" })}</section>`;
+}
 const fbBlendTxt = () => { const b = S.auto && S.auto.learn && S.auto.learn.backtest && S.auto.learn.backtest.blend; return b ? `Backtest ${b.n.toLocaleString("de-DE")} Spiele: bestes Modellgewicht ${Math.round(b.wBest * 100)} % (95 %-Intervall ${Math.round(b.ci[0] * 100)}–${Math.round(b.ci[1] * 100)} %), Log-Loss Modell ${D(b.llModel, 3)} gegen Markt ${D(b.llMarket, 3)}.` : "Der Backtest (14.000 Spiele) zeigt: gegen Pinnacle-Eröffnungsquoten bringt das Modell keine zusätzliche Information."; };
 /** Teamvergleich NFL (Anzeige): nflverse-Daten aus der Pipeline, Fallback Elo/Punkteschnitt aus dem Snapshot. r = Modellzeile des Spiels (oder null bei freier Paarung). */
 function nflCompare(g, r) {
@@ -455,9 +472,10 @@ async function loadSnapshot() {
 /** Auto-Daten der Pipeline (gleiche Herkunft wie die Seite): Faktoren, Ergebnisse, Prognose-Log, Lernstand. Offline: zuletzt gespeicherter Stand. */
 async function loadAuto() {
   const get = async (f) => { try { const r = await fetch("data/" + f, { cache: "no-cache" }); if (r.ok) return await r.json(); } catch (e) { /* offline */ } return null; };
-  const [auto, results, learn, pl, xbt] = await Promise.all([get("auto.json"), get("results.json"), get("learn.json"), get("predlog.json"), get("expert_bt.json")]);
+  const [auto, results, learn, pl, xbt, fbt] = await Promise.all([get("auto.json"), get("results.json"), get("learn.json"), get("predlog.json"), get("expert_bt.json"), get("fb_team.json")]);
   let cache = await S.store.get("autoCache", null); const now = { auto: auto || (cache && cache.auto) || null, results: (results && results.results) || (cache && cache.results) || [], learn: learn || (cache && cache.learn) || null, predlog: (pl && pl.preds) || (cache && cache.predlog) || [], expertBt: xbt || (cache && cache.expertBt) || null, fresh: !!auto };
   if (auto) { try { await S.store.set("autoCache", { auto, results: now.results, learn: now.learn, predlog: now.predlog, expertBt: now.expertBt }); } catch (e) { /* Speicher voll */ } }
+  if (fbt) { S.fbTeam = fbt; try { await S.store.set("fbTeamCache", fbt); } catch (e) { /* Speicher voll */ } } else S.fbTeam = await S.store.get("fbTeamCache", null);
   S.auto = now; S.autoFx = {}; if (now.auto) { for (const [k, v] of Object.entries(now.auto.fb || {})) S.autoFx["fb|" + k] = v; for (const [k, v] of Object.entries(now.auto.nfl || {})) S.autoFx["nfl|" + k] = v; }
 }
 async function boot() {

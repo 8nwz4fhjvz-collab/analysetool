@@ -19,3 +19,7 @@ Neuer Tab „Experte“ (Sicher, Value, Schein, Zeugnis): alle Märkte je Spiel 
 
 ## 1.6.1 – Datumsauswahl (04.12.2026)
 Chips Heute/Morgen/Wochentag+Datum/Alle plus Datumsfeld in Top-Tipps und Experte (Sicher, Value, Schein-Vorschläge). Standard Heute, Sprung zum nächsten Spieltag wenn heute leer, Zähler im Chip, Berliner Kalendertag (NFL nach Mitternacht). Kombis nur am gewählten Tag. Tests: gameDay/resolvePickDay (Unit, inkl. Sommer/Winterzeit), E2E Datumsauswahl.
+
+## 1.7.0 – Fußball-Analyse, Expertenliste, Extras (05.12.2026): IN ARBEIT
+Etappe 1 FERTIG (lokal committet): Fußball-Teamvergleich. pipeline/fb_team.py (football-data.co.uk 2026/27: Tore, Halbzeit, xG, Schüsse, Ecken, Karten, Fouls; OpenLigaDB BL1–3; Bundesliga-Detailwerte über D1 per Ergebnisabgleich; Elo seit 2023/24; Direktvergleich für anstehende Spiele) → data/fb_team.json (run.mjs kopiert, check_data prüft). js/fbcmp.js + Block „Teamvergleich“ in Analyse › Spiel (Heim links, Ränge #n von N in der Liga, grün = Vorteil, erwartete Tore Modell/Markt/roh, Tabellensituation, Ruhetage, Wetter, FPL-Ausfälle, „Nicht verfügbar“). Tests: tests/unit/fbcmp.test.mjs (6), 2 E2E-Tests.
+Nächste Etappen: 2 Expertenliste je Spiel (Ampel, Backtest je Stufe), 3 Extras, 4 Release.

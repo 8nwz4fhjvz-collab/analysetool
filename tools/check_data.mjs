@@ -2,10 +2,12 @@
 import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url";
 const D = process.env.DATA_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../data"); const bad = []; const ok = (c, m) => { if (!c) bad.push(m); };
 const rd = (f) => { try { return JSON.parse(fs.readFileSync(path.join(D, f), "utf8")); } catch (e) { bad.push(f + " nicht lesbar: " + e.message); return null; } };
+const ok_ = (x) => typeof x === "number" && isFinite(x);
 const NOW = process.env.CHECK_NOW ? Date.parse(process.env.CHECK_NOW) : Date.now(); const age = (iso) => (NOW - Date.parse(iso)) / 3600e3;
-const s = rd("snapshot.json"), a = rd("auto.json"), r = rd("results.json"), l = rd("learn.json"), p = rd("predlog.json"), e = rd("esports_battle.json"), v = rd("venues.json");
+const ft = rd("fb_team.json"), s = rd("snapshot.json"), a = rd("auto.json"), r = rd("results.json"), l = rd("learn.json"), p = rd("predlog.json"), e = rd("esports_battle.json"), v = rd("venues.json");
 if (s) { ok(s.FB_FIX && s.FB_FIX.length > 20, "Snapshot: zu wenige Fußballspiele"); ok(s.NFL_FIX && s.NFL_FIX.length > 0, "Snapshot: keine NFL-Spiele"); ok(age(s.generatedAt) < 6, "Snapshot älter als 6 h"); ok(s.FB_T && s.FB_T.length > 300, "Snapshot: zu wenige Teamratings"); }
 if (a) { ok(a.schema >= 1 && Object.keys(a.fb).length > 20, "auto.json: zu wenige Fußballspiele"); ok(age(a.generatedAt) < 6, "auto.json älter als 6 h"); ok(a.nflTeam && Object.keys(a.nflTeam.teams).length >= 30, "auto.json: NFL-Teamvergleich fehlt"); const f = Object.values(a.fb).filter((x) => x.na >= 4).length; ok(f > 0.5 * Object.keys(a.fb).length, "auto.json: weniger als die Hälfte der Spiele mit Auto-Faktoren (" + f + ")"); }
+if (ft) { const n = Object.keys(ft.teams || {}).length; ok(n >= 200, "fb_team.json: zu wenige Teams (" + n + ")"); ok(Object.values(ft.teams || {}).filter((t) => ok_(t.xgf) || ok_(t.sf)).length >= 150, "fb_team.json: Detailwerte (xG/Schüsse) fehlen"); }
 if (r) ok(Array.isArray(r.results) && r.results.length > 100, "results.json: zu wenige Ergebnisse");
 if (p) ok(Array.isArray(p.preds) && p.preds.length > 0, "predlog.json leer");
 if (l) ok(l.backtest && l.backtest.n > 1000, "learn.json: Backtest fehlt");
