@@ -34,3 +34,6 @@ Zusätzliche freie Quelle Bovada (öffentliche Coupon-JSON, ohne Login): Fußbal
 
 ## 1.7.3 – Unibet/Kambi, Zusatzmärkte, Buchmacherquote bei jedem Tipp (05.12.2026): FERTIG
 Neue freie Quelle Unibet (Kambi-API, ohne Login) mit 1X2, BTTS, DC, Über/Unter, Teamtotal, Handicap, Ecken, Karten, NFL ML/Spread/Total. Bekannte deutsche Anbieter geprüft: von Actions aus nicht erreichbar oder ohne öffentliches JSON (Tipico, bwin, Interwetten, bet365, sportwetten.de, Bet-at-home; Betano nur von der Box) – nicht eingebaut. SG Casino: DNS-Sperre, nicht umgangen. Marktpreis-Map `odds.m` mit Bestpreis und Anbieter, Bovada-Splitlinien-Fehler behoben. UI: Buchmacherquote mit Anbieter bei jedem Tipp (Experte, Je Spiel, Analyse, Top-Tipps/Heute, Schein, Share-Text), grün ab „lohnt ab“, „– keine Quote“ ohne Preis. Tests: Unit (Merge, Marktpreise, bookView/topBook, slipText), E2E (iPhone-Viewport, Überlauf).
+
+## 1.7.4 – Einzelne Tipps im Zeugnis (05.12.2026): FERTIG
+Experte › Zeugnis: unter der Aggregattabelle die Liste der abgerechneten Tipps (predlog ex.tips) mit Anstoß, Spiel, Markt, Ampel, Chance, Buchmacherquote, Ergebnis, ✓/✗ und Gewinn/Verlust in Einheiten. Filter Sport/Ampel/Zeitraum/Treffer, Kennzahlen der Teilmenge wie die Tabelle, offene Tipps eingeklappt, Pushes/n.V. getrennt. Tests Unit + E2E (iPhone 390 px).

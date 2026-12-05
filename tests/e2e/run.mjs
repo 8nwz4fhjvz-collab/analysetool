@@ -673,6 +673,46 @@ test("Buchmacherquote: Darstellung auf dem iPhone (hell/dunkel), Marktpreis-Tabe
     eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close(); }
 });
 
+/* ---------- Zeugnis-Einzelliste (1.7.4) ---------- */
+test("Zeugnis: einzelne abgerechnete Tipps unter der Tabelle, Filter, Kennzahlen, offen, kein Überlauf", async () => {
+  const pl = { generatedAt: "2026-12-02T18:00:00.000Z", preds: [
+    { key: "a", sp: "fb", ts: "2026-12-02 15:30", hn: "Alpha", an: "Beta", comp: "BL1", hg: 2, ag: 0, result: "2:0", oddsSrc: "Unibet", ex: { tips: [{ m: "safe", id: "1x2:0", p: 0.8, lo: 0.75, hi: 0.85, r: "solide", o: 1.7 }] } },
+    { key: "b", sp: "fb", ts: "2026-12-02 18:30", hn: "Gamma", an: "Delta", comp: "BL1", hg: 0, ag: 2, result: "0:2", ex: { tips: [{ m: "safe", id: "dc:1X", p: 0.7, lo: 0.68, hi: 0.75, r: "solide", o: null }] } },
+    { key: "c", sp: "nfl", ts: "2026-11-30 19:00", hn: "DET", an: "ATL", comp: "NFL", hg: 20, ag: 27, result: "20:27", ex: { tips: [{ m: "safe", id: "ah:h:5.5", p: 0.7, lo: 0.71, hi: 0.75, r: "solide", o: 1.91, oa: true }] } },
+    { key: "d", sp: "fb", ts: "2026-12-01 20:45", hn: "Echo", an: "Foxtrot", hg: 2, ag: 2, et: true, result: "2:3 n.V.", ex: { tips: [{ m: "safe", id: "ou:2.5:o", p: 0.6, lo: 0.55, hi: 0.65, r: "riskant" }, { m: "safe", id: "dc:X2", p: 0.6, lo: 0.55, hi: 0.65, r: "riskant" }] } },
+    { key: "e", sp: "fb", ts: "2026-12-04 15:30", hn: "Offen", an: "Wartend", ex: { tips: [{ m: "safe", id: "ou:2.5:u", p: 0.65, lo: 0.62, hi: 0.7, r: "solide", o: 1.8 }] } }
+  ] };
+  const ctx = await newCtx({ auto: true, predlog: pl }); const p = await open(ctx, AU, "#/experte/zeugnis"); await p.waitForSelector(".zlist .zitem");
+  const t = await p.locator("#app").innerText();
+  assert(/Einzelne Tipps/.test(t) && /Alpha – Beta/.test(t) && /Sieg Alpha/.test(t), "Liste: " + t.slice(0, 400));
+  assert(/Buchmacher 1,70 \(Unibet\)/.test(t), "Quote mit Quelle");
+  assert(/≈ 1,91 angenommen/.test(t), "angenommene NFL-Quote");
+  assert(/– keine Quote/.test(t), "ohne Quote");
+  assert(/2:0/.test(t) && /✓/.test(t) && /✗/.test(t), "Ergebnis und Trefferzeichen");
+  const n0 = await p.locator(".zsum").getAttribute("data-zn"); eq(n0, "4", "ungefiltert 4 abgerechnete (n.V.-OU zählt nicht)");
+  assert(/Treffer = Anteil/.test(t) && /ROI = Gewinn/.test(t), "Erklärung");
+  // Filter solide: 3 (a,b,c) – riskant d bleibt draußen
+  await p.click('[data-act="ztier"][data-v="solide"]'); await p.waitForTimeout(150);
+  eq(await p.locator(".zsum").getAttribute("data-zn"), "3", "Filter solide");
+  // Heute (02.12.): a und b
+  await p.click('[data-act="ztier"][data-v="alle"]'); await p.click('[data-act="zrange"][data-v="heute"]'); await p.waitForTimeout(150);
+  eq(await p.locator(".zsum").getAttribute("data-zn"), "2", "Filter heute");
+  const todayTxt = await p.locator(".zdone").innerText(); assert(/Alpha/.test(todayTxt) && /Gamma/.test(todayTxt) && !/ATL/.test(todayTxt), "nur heutige");
+  // Treffer
+  await p.click('[data-act="zrange"][data-v="alle"]'); await p.click('[data-act="zhit"][data-v="treffer"]'); await p.waitForTimeout(150);
+  const hits = await p.locator(".zdone .zitem").count(); assert(hits >= 1, "Treffer-Filter"); assert(!/✗/.test(await p.locator(".zdone").innerText()), "keine Fehlschläge");
+  // Offen
+  await p.click('[data-act="zhit"][data-v="alle"]'); await p.waitForTimeout(100);
+  assert(await p.locator("details[data-fold=zopen]").count(), "Offen-Klapp"); await p.locator("details[data-fold=zopen] summary").click();
+  const ot = await p.locator("details[data-fold=zopen]").innerText(); assert(/Offen – Wartend/.test(ot) && /wartet auf das Ergebnis/.test(ot), "offener Tipp: " + ot);
+  assert(/Nicht in der Auswertung/.test(await p.locator("#app").innerText()), "n.V.-Markt ausgeklammert");
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf");
+  const over = await p.evaluate(() => [...document.querySelectorAll(".zitem, .zfilt, .zsum")].filter((r) => r.scrollWidth > r.clientWidth + 1).length);
+  eq(over, 0, "Karten ohne Überlauf");
+  await p.locator(".zitem").first().scrollIntoViewIfNeeded(); await shot(p, "83-zeugnis-tipps-hell");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+
 ({ srv, url: BASE } = await serve(0));
 let fail = 0, skip = 0;
 for (const t of results) { if (only && !t.name.includes(only)) continue; const s = Date.now(); try { const r = await t.fn(); if (r === "skip") { skip++; console.log(`SKIP ${t.name}`); } else console.log(`PASS ${t.name} (${((Date.now() - s) / 1000).toFixed(1)} s)`); } catch (e) { fail++; console.log(`FAIL ${t.name}\n     ${String(e.message).split("\n")[0]}`); } }

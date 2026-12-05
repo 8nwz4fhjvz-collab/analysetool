@@ -112,3 +112,39 @@ test("topBook: Spitzentipp einer Karte mit Quote, ohne Quote „– keine Quote�
   const t = E.topBook(r); assert.equal(t.o, 1.9); assert.equal(t.src, "Tipico"); assert.equal(t.k, "ok");
   const n = fbRow({ g: { odds: null } }); n.pTop = 0.5; assert.equal(E.topBook(n).text, "– keine Quote");
 });
+
+/* ---------- Zeugnis-Einzelliste (1.7.4) ---------- */
+test("listTips: Abrechnung wie report, Push und n.V.-Markt draußen, neueste zuerst, PnL und Quelle", () => {
+  const preds = [
+    { key: "1", sp: "fb", ts: "2026-12-01 15:30", hn: "A", an: "B", comp: "BL1", hg: 2, ag: 0, result: "2:0", oddsSrc: "Unibet", ex: { tips: [{ m: "safe", id: "1x2:0", p: 0.8, lo: 0.75, hi: 0.85, r: "solide", o: 1.7 }] } },
+    { key: "2", sp: "fb", ts: "2026-12-01 18:30", hn: "C", an: "D", hg: 1, ag: 1, result: "1:1", ex: { tips: [{ m: "safe", id: "ou:3.5:u", p: 0.75, lo: 0.72, hi: 0.8, r: "solide", o: 1.8 }] } },
+    { key: "3", sp: "nfl", ts: "2026-12-01 19:00", hn: "DET", an: "ATL", hg: 20, ag: 27, result: "20:27", ex: { tips: [{ m: "safe", id: "ah:h:5.5", p: 0.7, lo: 0.71, hi: 0.75, r: "solide", o: 1.909, oa: true }] } },
+    { key: "4", sp: "fb", ts: "2026-12-02 20:45", hn: "E", an: "F", hg: 2, ag: 2, et: true, result: "2:3 n.V.", ex: { tips: [{ m: "safe", id: "ou:2.5:o", p: 0.6, lo: 0.55, hi: 0.65, r: "riskant" }, { m: "safe", id: "dc:X2", p: 0.6, lo: 0.55, hi: 0.65, r: "riskant" }] } },
+    { key: "5", sp: "fb", ts: "2026-12-09 20:45", hn: "G", an: "H", ex: { tips: [{ m: "safe", id: "dc:X2", p: 0.6, lo: 0.55, hi: 0.65, r: "riskant" }] } },
+    { key: "6", sp: "fb", ts: "2026-12-03 15:30", hn: "I", an: "J", hg: 1, ag: 1, result: "1:1", ex: { tips: [{ m: "safe", id: "ah:h:0", p: 0.5, lo: 0.48, hi: 0.55, r: "riskant", o: 1.9 }] } },
+    { key: "7", sp: "fb", ts: "2026-12-08 18:00", hn: "K", an: "L", hg: 3, ag: 0, result: "3:0", oddsSrc: "Bovada", ex: { tips: [{ m: "value", id: "1x2:0", p: 0.55, lo: 0.5, hi: 0.6, r: "riskant", o: 2.1, os: "Tipico" }] } }
+  ];
+  const L = E.listTips(preds); const r = E.report(preds);
+  assert.equal(L.settled.length, r.all.n); assert.equal(r.all.n, 5); // 4 aus dem alten Fall + Value; Push und n.V.-OU und offen raus
+  assert.equal(L.open.length, 1); assert.equal(L.open[0].key, "5"); assert.equal(L.open[0].title, "G – H");
+  assert.equal(L.voided.length, 2); // n.V. OU und Push ah:h:-0.5 bei 1:1
+  assert.ok(L.voided.some((x) => x.skip === "Push" && x.id === "ah:h:0"));
+  assert.ok(L.voided.some((x) => /n\.V\./.test(x.skip) && x.id === "ou:2.5:o"));
+  assert.equal(L.settled[0].ts, "2026-12-08 18:00", "neueste zuerst");
+  const win = L.settled.find((x) => x.id === "ou:3.5:u"); assert.equal(win.y, 1); near(win.pnl, 0.8, 1e-9); assert.equal(win.title, "C – D");
+  const nfl = L.settled.find((x) => x.sp === "nfl"); assert.equal(nfl.title, "ATL @ DET"); assert.equal(nfl.y, 0); near(nfl.pnl, -1, 1e-9); assert.equal(nfl.oa, true);
+  const dcEt = L.settled.find((x) => x.id === "dc:X2"); assert.equal(dcEt.y, 1); assert.match(dcEt.why, /90 Min/); assert.equal(dcEt.pnl, null, "ohne Quote kein PnL");
+  const v = L.settled.find((x) => x.m === "value"); assert.equal(v.src, "Tipico"); near(v.pnl, 1.1, 1e-9);
+  const home = L.settled.find((x) => x.id === "1x2:0" && x.key === "1"); assert.equal(home.src, "Unibet", "1X2-Quelle aus der Prognose, wenn der Tipp keine hat"); near(home.pnl, 0.7, 1e-9);
+  assert.equal(E.tipPnl(1, 2), 1); assert.equal(E.tipPnl(0, 2), -1); assert.equal(E.tipPnl(0.5, 2), 0); assert.equal(E.tipPnl(1, null), null);
+  // Filter und Kennzahlen der Teilmenge = reportAgg = Tabellenzeile
+  assert.equal(E.filterTips(L.settled, { tier: "solide" }, "2026-12-08").length, r.solide.n);
+  const fb = E.filterTips(L.settled, { sp: "fb" }, "2026-12-08"); const aFb = E.reportAgg(fb);
+  assert.equal(aFb.n, r.fb.n); near(aFb.hit, r.fb.hit, 1e-12); near(aFb.pm, r.fb.pm, 1e-12); assert.equal(aFb.roi, r.fb.roi);
+  assert.equal(E.filterTips(L.settled, { range: "heute" }, "2026-12-08").length, 1);
+  assert.equal(E.filterTips(L.settled, { range: "7" }, "2026-12-08").every((x) => x.day >= "2026-12-02"), true);
+  assert.ok(E.filterTips(L.settled, { range: "7" }, "2026-12-08").some((x) => x.day === "2026-12-02"));
+  assert.equal(E.filterTips(L.settled, { hit: "treffer" }, "2026-12-08").every((x) => x.y === 1), true);
+  assert.equal(E.filterTips(L.settled, { tier: "value" }, "2026-12-08").length, 1);
+  assert.equal(E.dayShift("2026-12-08", -6), "2026-12-02");
+});

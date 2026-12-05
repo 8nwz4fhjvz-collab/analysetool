@@ -16,7 +16,7 @@ export function createExpert(d) {
   }
   function fbRanks() { const by = {}; for (const [k, t] of Object.entries(S.model.FB_TM)) (by[t.lg] = by[t.lg] || []).push([k, t]); const out = {};
     for (const arr of Object.values(by)) { const att = arr.slice().sort((x, y) => y[1].a - x[1].a), def = arr.slice().sort((x, y) => x[1].d - y[1].d); att.forEach(([k], i) => { out[k] = { att: i + 1, n: arr.length }; }); def.forEach(([k], i) => { out[k].def = i + 1; }); } return out; }
-  const u = () => S.ui; const ui0 = { exSp: "alle", exOdds: "1.2", exSolid: false, exSort: "sicher", exMini: false, exAll: {}, exN: 20, exG: "", exT: "sieger", exS: "h", exL: "", exO: "" }; for (const k in ui0) if (S.ui[k] === undefined) S.ui[k] = ui0[k];
+  const u = () => S.ui; const ui0 = { exSp: "alle", exOdds: "1.2", exSolid: false, exSort: "sicher", exMini: false, exAll: {}, exN: 20, exG: "", exT: "sieger", exS: "h", exL: "", exO: "", zSp: "alle", zTier: "alle", zRange: "alle", zHit: "alle", zN: 30 }; for (const k in ui0) if (S.ui[k] === undefined) S.ui[k] = ui0[k];
   const daysOf = () => gameDays();
   const resolved = () => pickResolved(daysOf());
   const inRange = (g) => inPick(gDay(g), resolved()) && (u().exSp === "alle" || g.sp === u().exSp);
@@ -195,22 +195,55 @@ export function createExpert(d) {
     return new Promise((res) => c.toBlob((b) => res(b), "image/png"));
   }
   /* ---------- Zeugnis ---------- */
+  const zOdds = (t) => t.oa ? `≈ ${D(t.o, 2)} angenommen` : t.o > 1 ? `Buchmacher ${D(t.o, 2)}${t.src ? " (" + t.src + ")" : ""}` : "– keine Quote";
+  const zPnl = (t) => t.pnl === null || t.pnl === undefined ? "–" : (t.pnl > 0 ? "+" : "") + D(t.pnl, 2) + " E";
+  const zMark = (t) => t.y === 1 ? "✓" : t.y === 0 ? "✗" : (t.skip || "–");
+  function zCard(t, o = {}) {
+    const when = S.model && S.model.fmtTs ? S.model.fmtTs(t.ts) : t.ts;
+    const comp = t.comp && S.model && S.model.compName ? S.model.compName(t.comp) : t.comp;
+    const tier = t.m === "value" ? "Value" : (t.r || "");
+    const res = o.open ? "noch offen" : ((t.result || (t.hg != null ? t.hg + ":" + t.ag : "–")) + (t.why ? " · " + t.why : "") + (t.skip ? " · " + t.skip : ""));
+    const hit = o.open ? "" : (t.y === 1 ? "zok" : t.y === 0 ? "zno" : "zvoid");
+    return `<article class="zitem${hit ? " " + hit : ""}"${t.key ? ` data-key="${esc(t.key)}"` : ""}><div class="zh"><span>${esc(when)}${comp ? " · " + esc(comp) : ""}</span><span>${esc(t.sp === "nfl" ? "NFL" : "Fußball")}</span></div>
+      <div class="ztitle">${esc(t.title)}</div>
+      <div class="zt">${esc(t.label)} ${pill({ t: t.r === "solide" ? "g" : t.r === "riskant" ? "y" : "n", l: tier })}</div>
+      <div class="zm"><span><b>${pc(t.p)}</b> Chance</span><span>${esc(zOdds(t))}</span></div>
+      <div class="zr">${o.open ? `<span class="hint">wartet auf das Ergebnis</span>` : `<span>Ergebnis ${esc(res)}</span><span class="${hit}"><b>${zMark(t)}</b> ${esc(zPnl(t))}</span>`}</div></article>`;
+  }
   function viewZeugnis() {
-    const rp = E.report((S.auto && S.auto.predlog) || []); const bt = S.auto && S.auto.expertBt;
+    const rp = E.report((S.auto && S.auto.predlog) || []); const bt = S.auto && S.auto.expertBt; const U = u();
     const line = (lab, a) => (a && a.n ? `<tr><td>${esc(lab)}</td><td class="r">${a.n}</td><td class="r">${pc(a.hit)}</td><td class="r">${pc(a.pm)}</td><td class="r">${D(a.brier, 3)}</td></tr>` : "");
     const live = rp.all.n ? `<table class="t"><thead><tr><th>Tipps</th><th class="r">n</th><th class="r">Treffer</th><th class="r">erwartet</th><th class="r">Brier</th></tr></thead><tbody>${line("alle", rp.all)}${line("sicher: solide", rp.solide)}${line("sicher: riskant", rp.riskant)}${line("Value", rp.value)}${line("Fußball", rp.fb)}${line("NFL", rp.nfl)}</tbody></table>
       <div class="hint">Log-Loss ${D(rp.all.ll, 3)}; Trefferquote 90-%-Intervall ${pr(rp.all.wl[0], rp.all.wl[1])}. ${rp.all.nBets ? `Papierwetten mit Quote (1 Einheit je Tipp${rp.all.assumed ? ", NFL mit angenommener Standardquote 1,91" : ""}): ${rp.all.nBets}, ROI ${SG(rp.all.roi * 100, 1)} %.` : "Noch keine abgerechneten Tipps mit Buchmacherquote (ROI erst dann)."} ${rp.combo3.n ? `Tages-3er (die drei sichersten soliden Tipps je Tag): ${rp.combo3.n} Tage, getroffen ${pc(rp.combo3.hit)}, erwartet ${pc(rp.combo3.pm)}.` : ""}${rp.all.n < 50 ? " <b>Noch wenige Tipps – das Zeugnis ist erst ab etwa 50–100 abgerechneten Tipps aussagekräftig.</b>" : ""}</div>`
       : `<div class="empty"><b>Noch keine abgerechneten Tipps.</b><div>Die Pipeline protokolliert ab Version 1.6.0 vor jedem Anstoß den sicheren Tipp je Spiel (und Value-Tipps, falls je belegt) und rechnet nach dem Spiel automatisch ab. ${rp.open ? rp.open + " Tipps warten auf ihr Ergebnis." : ""}</div></div>`;
+    const shown = E.filterTips(rp.rows || [], { sp: U.zSp, tier: U.zTier, range: U.zRange, hit: U.zHit }, S.today);
+    const openF = E.filterTips(rp.openRows || [], { sp: U.zSp, tier: U.zTier, range: U.zRange }, S.today);
+    const voidF = E.filterTips(rp.voided || [], { sp: U.zSp, tier: U.zTier, range: U.zRange }, S.today);
+    const sm = E.reportAgg(shown);
+    const nShow = Math.min(U.zN || 30, shown.length);
+    const sum = sm.n ? `<div class="metrics zsum" data-zn="${sm.n}"><div class="metric"><b>${sm.n}</b><span>Tipps</span></div><div class="metric"><b>${pc(sm.hit)}</b><span>Treffer</span></div><div class="metric"><b>${pc(sm.pm)}</b><span>erwartet</span></div><div class="metric"><b>${sm.nBets ? SG(sm.roi * 100, 1) + " %" : "–"}</b><span>ROI</span><small>${sm.nBets ? sm.nBets + " mit Quote" : "keine Quote"}</small></div></div>
+      <p class="hint">Treffer = Anteil der gewonnenen Tipps in der gefilterten Liste; erwartet = Mittel der vorhergesagten Chancen. ROI = Gewinn oder Verlust je Tipp mit Buchmacherquote bei 1 Einheit Einsatz (ohne Quote nicht in der ROI-Rechnung). Pushes und n.V.-Märkte außer 1X2/Doppelte Chance (90 Min. = Remis) stehen unten und zählen nicht. Dieselben Formeln wie in der Tabelle oben.</p>` : `<div class="empty"><b>Keine Tipps mit diesen Filtern.</b><div>Zeitraum oder Ampel zurücksetzen, um die Zahlen der Tabelle wiederzufinden.</div></div>`;
+    const list = `<div class="zlist zdone">${shown.slice(0, nShow).map((t) => zCard(t)).join("")}</div>${shown.length > nShow ? `<button class="btn" data-act="zmore">Alle ${shown.length} Tipps zeigen</button>` : ""}`;
+    const openFold = openF.length ? fold(`Offen (${openF.length}): warten auf das Ergebnis`, `<div class="zlist">${openF.map((t) => zCard(t, { open: true })).join("")}</div>`, { id: "zopen" }) : "";
+    const voidFold = voidF.length ? fold(`Nicht in der Auswertung (${voidF.length})`, `<div class="hint">Pushes (Einsatz zurück) und Fußball-Märkte nach Verlängerung außer 1X2 und Doppelter Chance. Sie stehen nicht in der Tabelle oben.</div><div class="zlist">${voidF.map((t) => zCard(t)).join("")}</div>`, { id: "zvoid" }) : "";
+    const zFilters = `<div class="zfilt">
+      ${seg([["alle", "Fußball + NFL"], ["fb", "Fußball"], ["nfl", "NFL"]], U.zSp, "zsp")}
+      ${seg([["alle", "alle Ampeln"], ["solide", "solide"], ["riskant", "riskant"], ["value", "Value"]], U.zTier, "ztier")}
+      ${seg([["heute", "Heute"], ["7", "7 Tage"], ["alle", "Alle"]], U.zRange, "zrange")}
+      ${seg([["alle", "alle Ausgänge"], ["treffer", "Treffer"], ["fehlschlag", "Fehlschlag"]], U.zHit, "zhit")}
+    </div>`;
+    const detail = `<div class="zblock"><h3 class="xh3">Einzelne Tipps${sm.n ? " (" + sm.n + (sm.n !== (rp.rows || []).length ? " von " + (rp.rows || []).length : "") + ")" : ""}</h3>
+      ${zFilters}${sum}${shown.length ? list : ""}${openFold}${voidFold}</div>`;
     const btSect = (sp, lab) => { const b = bt && bt[sp]; if (!b) return ""; const tr = b.safe12 ? b.safe12.solide : b.safe.tiers && b.safe.tiers["0.7"]; const v = b.value && b.value["0.03"];
       return `<h3 class="xh3">${esc(lab)}</h3><table class="t"><thead><tr><th>vorhergesagt</th><th class="r">n</th><th class="r">Ø vorh.</th><th class="r">getroffen</th></tr></thead><tbody>${b.calib.mix.map((x) => `<tr><td>${Math.round(x.lo * 100)}–${Math.round(x.hi * 100)} %</td><td class="r">${x.n.toLocaleString("de-DE")}</td><td class="r">${P(x.pm, 1)}</td><td class="r">${P(x.hit, 1)}</td></tr>`).join("")}</tbody></table>
       <div class="hint">${b.games.toLocaleString("de-DE")} Spiele, ${b.legs.toLocaleString("de-DE")} bewertete Märkte. Kalibrierfehler gemischt ${P(b.calib.errMix, 1)} gegen reines Modell ${P(b.calib.errPure, 1)}. ${tr ? `Sichere Tipps (solide${b.safe12 ? ", Fair-Quote ab 1,20" : ""}, Testzeitraum): ${tr.test.n.toLocaleString("de-DE")}, getroffen ${P(tr.test.hit, 1)} bei ${P(tr.test.pm, 1)} vorhergesagt.` : ""} ${v ? `Value (Edge ≥ 3 %, echte Quoten): Training ${SG(v.train.roi * 100, 1)} %, Test ${SG(v.test.roi * 100, 1)} % ROI → kein belegter Value.` : ""}</div>`; };
-    return `<div class="stack">${honest()}<section class="sect"><h2>Zeugnis: echte Tipps (Papierwetten)</h2>${live}</section>
+    return `<div class="stack">${honest()}<section class="sect"><h2>Zeugnis: echte Tipps (Papierwetten)</h2>${live}${detail}</section>
     <section class="sect"><h2>Zeugnis: Backtest</h2>${bt ? `<div class="hint">Gleiche Bewertungslogik auf vergangenen Spielen (Walk-forward; NFL vereinfacht ohne Wetter/QB/EPA). Stand ${esc(new Date(bt.generatedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }))}.</div>${btSect("fb", "Fußball")}${btSect("nfl", "NFL")}` : `<div class="hint">Backtest-Daten fehlen (data/expert_bt.json).</div>`}</section>${rgHint()}</div>`;
   }
   function view(sub) { const body = sub === "spiele" ? viewSpiele() : sub === "value" ? viewValue() : sub === "schein" ? viewSchein() : sub === "zeugnis" ? viewZeugnis() : viewTipps(); return header("Tippexperte", "Sucht in allen anstehenden Spielen die stärksten Beine") + `<div class="stack">${d.subnav()}${body}</div>`; }
   async function act(a, b, v) {
     const U = u(); switch (a) {
-      case "xsp": U.exSp = v; break; case "xsort": U.exSort = v; break; case "xall": U.exAll[v] = true; { const id = "xg-" + v.replace(/[^a-z0-9]/gi, "").slice(-40); S.foldState[id] = true; S.foldState.xbets = true; } break; case "xspiele": location.hash = "#/experte/spiele"; return true; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
+      case "zsp": U.zSp = v; break; case "ztier": U.zTier = v; break; case "zrange": U.zRange = v; break; case "zhit": U.zHit = v; break; case "zmore": U.zN = Math.max(U.zN || 30, (E.report((S.auto && S.auto.predlog) || []).rows || []).length); break; case "xsp": U.exSp = v; break; case "xsort": U.exSort = v; break; case "xall": U.exAll[v] = true; { const id = "xg-" + v.replace(/[^a-z0-9]/gi, "").slice(-40); S.foldState[id] = true; S.foldState.xbets = true; } break; case "xspiele": location.hash = "#/experte/spiele"; return true; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
       case "xadd": { const l = { key: b.dataset.k, id: b.dataset.m }; if (!slip().some((x) => x.key === l.key && x.id === l.id)) { slip().push(l); await save(); toast("Zum Schein hinzugefügt (" + slip().length + " Beine)"); } break; }
       case "xshare": { const legs = legsOfSlip().filter((l) => !l.gone); if (!legs.length) return true; const tot = Number(String(S.settings.exTotal || "").replace(",", ".")); const ev = E.slipEval(legs, { totalOdds: tot > 1 ? tot : undefined });
         const text = PL.slipText(legs, ev, gTitle, S.model.fmtTs); await shareSlip(text, v === "img"); return true; }

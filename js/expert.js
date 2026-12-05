@@ -252,24 +252,81 @@ export function suggestSlips(safe, allByKey = new Map(), cellsByKey = new Map(),
 /** Tipps eines Spiels fürs Protokoll (kompakt). */
 export function logTips(all, safe, val) {
   const s = safe.find((t) => t.key === (all[0] && all[0].key)); const tips = [];
-  if (s) tips.push({ m: "safe", id: s.id, p: r4(s.p), lo: r4(s.lo), hi: r4(s.hi), r: s.rating.k, o: s.odds || null, oa: s.assumed || undefined });
-  for (const v of val.picks.filter((t) => t.key === (all[0] && all[0].key)).slice(0, 1)) tips.push({ m: "value", id: v.id, p: r4(v.p), lo: r4(v.lo), hi: r4(v.hi), r: v.rating.k, o: v.odds, oa: v.assumed || undefined });
+  if (s) tips.push({ m: "safe", id: s.id, p: r4(s.p), lo: r4(s.lo), hi: r4(s.hi), r: s.rating.k, o: s.odds || null, oa: s.assumed || undefined, os: s.oddsSrc || undefined });
+  for (const v of val.picks.filter((t) => t.key === (all[0] && all[0].key)).slice(0, 1)) tips.push({ m: "value", id: v.id, p: r4(v.p), lo: r4(v.lo), hi: r4(v.hi), r: v.rating.k, o: v.odds, oa: v.assumed || undefined, os: v.oddsSrc || undefined });
   return tips;
 }
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
+/** Einheiten-Gewinn bei 1 Einsatz: Treffer o−1, Fehlschlag −1, halber Treffer (o−1)/2 − 0,5; ohne Quote oder ohne Abrechnung null. */
+export function tipPnl(y, o) {
+  if (y === null || y === undefined || !(o > 1)) return null;
+  if (y === 1) return o - 1;
+  if (y === 0.5) return (o - 1) / 2 - 0.5;
+  return -1;
+}
+const predOpen = (p) => p && p.ex && p.ex.tips && p.ex.tips.length && (p.hg === undefined || p.hg === null);
+const tipTitle = (p) => { const hn = p.hn || p.h || "Heim", an = p.an || p.a || "Gast"; return p.sp === "nfl" ? an + " @ " + hn : hn + " – " + an; };
+const tipSrc = (t, p) => t.os || t.src || (t.oa ? "" : (/^(1x2|ml):/.test(t.id || "") ? (p.oddsSrc || "") : "")) || "";
+/** Alle protokollierten Experten-Tipps. Abrechnung wie report(): n.V. im Fußball nur 1X2/Doppelte Chance (90 Min. = Remis), Push (settle = null) als voided, nicht in n/Treffer/ROI. Neueste zuerst. */
+export function listTips(preds) {
+  const settled = [], open = [], voided = [];
+  for (const p of preds || []) {
+    if (!p.ex || !p.ex.tips || !p.ex.tips.length) continue;
+    const pending = predOpen(p); const nm = { h: p.hn || p.h || "Heim", a: p.an || p.a || "Gast" };
+    for (const t of p.ex.tips) {
+      const rec = { key: p.key, sp: p.sp, ts: p.ts, day: (p.ts || "").slice(0, 10), hn: nm.h, an: nm.a, title: tipTitle(p), comp: p.comp || "", result: p.result || null, hg: pending ? null : p.hg, ag: pending ? null : p.ag, et: !!p.et,
+        id: t.id, m: t.m, r: t.r, p: t.p, lo: t.lo, hi: t.hi, o: t.o > 1 ? t.o : null, oa: !!t.oa, src: tipSrc(t, p), label: label(t.id, nm, p.sp) };
+      if (pending) { open.push(rec); continue; }
+      if (rec.result == null && p.hg !== undefined && p.hg !== null) rec.result = p.hg + ":" + p.ag;
+      let y, why = "";
+      if (p.et && p.sp === "fb") {
+        const f = String(t.id).split(":")[0];
+        if (f === "1x2" || f === "dc") { y = settle(t.id, 0, 0); why = "90 Min. als Remis (n.V.)"; }
+        else { voided.push({ ...rec, y: null, skip: "n.V.: nur 1X2 und Doppelte Chance zählen", pnl: null }); continue; }
+      } else y = settle(t.id, p.hg, p.ag);
+      if (y === null) { voided.push({ ...rec, y: null, skip: "Push", pnl: 0 }); continue; }
+      settled.push({ ...rec, y, why, pnl: tipPnl(y, rec.o) });
+    }
+  }
+  const byTs = (a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : (a.key || "").localeCompare(b.key || "") || String(a.id).localeCompare(String(b.id)));
+  settled.sort(byTs); open.sort(byTs); voided.sort(byTs);
+  return { settled, open, voided };
+}
+/** Kalendertag minus n Tage (YYYY-MM-DD, rein kalendarisch). */
+export function dayShift(day, n) {
+  const [y, m, d] = String(day).split("-").map(Number); const dt = new Date(Date.UTC(y, m - 1, d + n));
+  return dt.getUTCFullYear() + "-" + String(dt.getUTCMonth() + 1).padStart(2, "0") + "-" + String(dt.getUTCDate()).padStart(2, "0");
+}
+/** Filter der Tippliste. o: {sp, tier, range, hit}; today = Berliner Kalendertag. Range: heute | 7 | alle. Tier: alle | solide | riskant | value (wie die Aggregattabelle: solide/riskant nur aus sicheren Tipps). */
+export function filterTips(rows, o = {}, today) {
+  const sp = o.sp || "alle", tier = o.tier || "alle", range = o.range || "alle", hit = o.hit || "alle";
+  const from = range === "7" && today ? dayShift(today, -6) : null;
+  return (rows || []).filter((r) => {
+    if (sp !== "alle" && r.sp !== sp) return false;
+    if (tier === "value" && r.m !== "value") return false;
+    if ((tier === "solide" || tier === "riskant") && (r.m !== "safe" || r.r !== tier)) return false;
+    if (range === "heute" && r.day !== today) return false;
+    if (from && r.day < from) return false;
+    if (hit === "treffer" && r.y !== 1) return false;
+    if (hit === "fehlschlag" && r.y !== 0) return false;
+    return true;
+  });
+}
+/** Kennzahlen einer Tippmenge: dieselben Formeln wie in der Aggregattabelle (n, Treffer, erwartet, Brier, ROI bei 1 Einheit je Tipp mit Quote). */
+export function reportAgg(rs) {
+  const n = (rs || []).length; if (!n) return { n: 0 };
+  const hit = rs.reduce((a, r) => a + r.y, 0) / n; const pm = rs.reduce((a, r) => a + r.p, 0) / n; const brier = rs.reduce((a, r) => a + (r.p - r.y) ** 2, 0) / n; const ll = rs.reduce((a, r) => a - (r.y * Math.log(Math.max(1e-9, r.p)) + (1 - r.y) * Math.log(Math.max(1e-9, 1 - r.p))), 0) / n;
+  const bets = rs.filter((r) => r.o > 1); const pnl = bets.reduce((a, r) => a + (r.y === 1 ? r.o - 1 : r.y === 0.5 ? (r.o - 1) / 2 - 0.5 : -1) * 1, 0);
+  return { n, hit, pm, brier, ll, wl: M.wilson(Math.round(hit * n), n), nBets: bets.length, roi: bets.length ? pnl / bets.length : null, assumed: bets.some((r) => r.oa), pnl };
+}
 /** Zeugnis aus abgerechneten Prognosen (predlog, Feld ex.tips; Ergebnis hg/ag). Verlängerung im Fußball: nur 1X2/Doppelte Chance (90 Min. = Remis) zählen. */
 export function report(preds) {
-  const rows = [];
-  for (const p of preds || []) { if (!p.ex || !p.ex.tips || p.hg === undefined || p.hg === null) continue;
-    for (const t of p.ex.tips) { let y; if (p.et && p.sp === "fb") { const f = t.id.split(":")[0]; if (f === "1x2" || f === "dc") y = settle(t.id, 0, 0); else continue; } else y = settle(t.id, p.hg, p.ag); if (y === null) continue; rows.push({ ...t, y, day: p.ts.slice(0, 10), sp: p.sp, key: p.key }); } }
-  const agg = (rs) => { const n = rs.length; if (!n) return { n: 0 }; const hit = rs.reduce((a, r) => a + r.y, 0) / n; const pm = rs.reduce((a, r) => a + r.p, 0) / n; const brier = rs.reduce((a, r) => a + (r.p - r.y) ** 2, 0) / n; const ll = rs.reduce((a, r) => a - (r.y * Math.log(Math.max(1e-9, r.p)) + (1 - r.y) * Math.log(Math.max(1e-9, 1 - r.p))), 0) / n;
-    const bets = rs.filter((r) => r.o > 1); const pnl = bets.reduce((a, r) => a + (r.y === 1 ? r.o - 1 : r.y === 0.5 ? (r.o - 1) / 2 - 0.5 : -1) * 1, 0);
-    return { n, hit, pm, brier, ll, wl: M.wilson(Math.round(hit * n), n), nBets: bets.length, roi: bets.length ? pnl / bets.length : null, assumed: bets.some((r) => r.oa) }; };
+  const { settled: rows, open, voided } = listTips(preds);
   const safe = rows.filter((r) => r.m === "safe"), val = rows.filter((r) => r.m === "value");
   // Tages-3er: die drei sichersten (höchste untere Bandgrenze) „soliden“ Tipps eines Tages als virtuelle Kombi
   const byDay = {}; for (const r of safe.filter((x) => x.r === "solide")) (byDay[r.day] = byDay[r.day] || []).push(r);
   const combos = Object.values(byDay).filter((a) => a.length >= 3).map((a) => { const c = a.sort((x, y) => y.lo - x.lo).slice(0, 3); return { p: c.reduce((s, x) => s * x.p, 1), y: c.every((x) => x.y === 1) ? 1 : 0 }; });
-  return { all: agg(rows), safe: agg(safe), solide: agg(safe.filter((r) => r.r === "solide")), riskant: agg(safe.filter((r) => r.r === "riskant")), value: agg(val), fb: agg(rows.filter((r) => r.sp === "fb")), nfl: agg(rows.filter((r) => r.sp === "nfl")), combo3: { n: combos.length, hit: combos.length ? combos.reduce((a, c) => a + c.y, 0) / combos.length : null, pm: combos.length ? combos.reduce((a, c) => a + c.p, 0) / combos.length : null }, open: (preds || []).filter((p) => p.ex && p.ex.tips && p.ex.tips.length && (p.hg === undefined || p.hg === null)).length };
+  return { all: reportAgg(rows), safe: reportAgg(safe), solide: reportAgg(safe.filter((r) => r.r === "solide")), riskant: reportAgg(safe.filter((r) => r.r === "riskant")), value: reportAgg(val), fb: reportAgg(rows.filter((r) => r.sp === "fb")), nfl: reportAgg(rows.filter((r) => r.sp === "nfl")), combo3: { n: combos.length, hit: combos.length ? combos.reduce((a, c) => a + c.y, 0) / combos.length : null, pm: combos.length ? combos.reduce((a, c) => a + c.p, 0) / combos.length : null }, open: (preds || []).filter(predOpen).length, rows, openRows: open, voided };
 }
 /** Kalibrierung je 10-%-Klasse: [{lo, hi, n, pm, hit}] */
 export function calibBins(rows, edges = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0001]) {

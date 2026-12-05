@@ -265,3 +265,19 @@ table.heatt th, table.heatt td { padding-right: 5px; } table.heatt td.hc { paddi
 .bk.bk-asm { background: var(--y-bg); color: var(--y); }
 .bk.bk-none { background: transparent; color: var(--text3); padding-left: 0; }
 .bk-n { display: block; font-size: 11.5px; color: var(--text3); }
+
+/* Zeugnis: einzelne Tipps (1.7.4) */
+.zfilt { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; }
+.zfilt .seg { width: 100%; }
+.zblock { margin-top: 18px; }
+.zlist { display: flex; flex-direction: column; gap: 8px; }
+.zitem { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--surface); }
+.zitem .zh { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--text3); }
+.zitem .zh span { overflow-wrap: anywhere; }
+.zitem .ztitle { font-weight: 650; overflow-wrap: anywhere; }
+.zitem .zt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.zitem .zm, .zitem .zr { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font-size: 13.5px; font-variant-numeric: tabular-nums; min-width: 0; }
+.zitem .zok { color: var(--g); font-weight: 700; }
+.zitem .zno { color: var(--r); font-weight: 700; }
+.zitem.zvoid .zr { color: var(--text3); }
+.zsum { margin: 8px 0; }
