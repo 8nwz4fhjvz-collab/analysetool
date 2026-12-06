@@ -11,8 +11,17 @@ export function createExpert(d) {
   let cache = null;
   function data() {
     const rows = topRows(); if (cache && cache.rows === rows && cache.today === S.today) return cache; const now = Date.now();
-    const X = E.analyzeAll(rows, { today: S.today, notStarted: (g) => berlinToUtc(g.ts).getTime() > now, keyOf, nm: nmOf, qbOf, nOf });
+    const X = E.analyzeAll(rows, { today: S.today, notStarted: (g) => berlinToUtc(g.ts).getTime() > now, keyOf, nm: nmOf, qbOf, nOf, memo });
     cache = { rows, today: S.today, ...X, ranks: fbRanks() }; return cache;
+  }
+  /** Bewertung aller Spiele im Leerlauf in kleinen Häppchen vorrechnen (Tempo: der erste Aufruf von Tipps/Experte ist dann sofort da). */
+  const memo = new WeakMap(); let warmTok = 0;
+  function warm() {
+    const rows = topRows(), tok = ++warmTok, o = { keyOf, nm: nmOf, qbOf, nOf }; let i = 0;
+    const step = () => { if (tok !== warmTok || rows !== topRows()) return; const t0 = performance.now();
+      while (i < rows.length && performance.now() - t0 < 20) { const r = rows[i++]; if (r.g.ts.slice(0, 10) < S.today) continue; E.analyzeOne(r, keyOf(r.g), o, memo); }
+      if (i < rows.length) setTimeout(step, 0); else { try { data(); } catch (e) { /* wird beim Öffnen erneut versucht */ } } };
+    setTimeout(step, 0);
   }
   function fbRanks() { const by = {}; for (const [k, t] of Object.entries(S.model.FB_TM)) (by[t.lg] = by[t.lg] || []).push([k, t]); const out = {};
     for (const arr of Object.values(by)) { const att = arr.slice().sort((x, y) => y[1].a - x[1].a), def = arr.slice().sort((x, y) => x[1].d - y[1].d); att.forEach(([k], i) => { out[k] = { att: i + 1, n: arr.length }; }); def.forEach(([k], i) => { out[k].def = i + 1; }); } return out; }
@@ -260,15 +269,66 @@ export function createExpert(d) {
       return `<h3 class="xh3">${esc(lab)}</h3><table class="t"><thead><tr><th>vorhergesagt</th><th class="r">n</th><th class="r">Ø vorh.</th><th class="r">getroffen</th></tr></thead><tbody>${b.calib.mix.map((x) => `<tr><td>${Math.round(x.lo * 100)}–${Math.round(x.hi * 100)} %</td><td class="r">${x.n.toLocaleString("de-DE")}</td><td class="r">${P(x.pm, 1)}</td><td class="r">${P(x.hit, 1)}</td></tr>`).join("")}</tbody></table>
       <div class="hint">${b.games.toLocaleString("de-DE")} Spiele, ${b.legs.toLocaleString("de-DE")} bewertete Märkte. Kalibrierfehler gemischt ${P(b.calib.errMix, 1)} gegen reines Modell ${P(b.calib.errPure, 1)}. ${tr ? `Sichere Tipps (solide${b.safe12 ? ", Fair-Quote ab 1,20" : ""}, Testzeitraum): ${tr.test.n.toLocaleString("de-DE")}, getroffen ${P(tr.test.hit, 1)} bei ${P(tr.test.pm, 1)} vorhergesagt.` : ""} ${v ? `Value (Edge ≥ 3 %, echte Quoten): Training ${SG(v.train.roi * 100, 1)} %, Test ${SG(v.test.roi * 100, 1)} % ROI → kein belegter Value.` : ""}${b.bands ? " " + ["mid","high","lotto"].filter((id) => b.bands[id] && b.bands[id].test && b.bands[id].test.n).map((id) => { const x = b.bands[id], B = E.BAND_OF[id]; const tes = x.test, ro = x.testOdds; return `${B.l}: Test n ${tes.n}, getroffen ${P(tes.hit, 1)} bei ${P(tes.pm, 1)} vorhergesagt${ro && ro.n ? ", ROI " + SG(ro.roi * 100, 1) + " % (n " + ro.n + ")" : ""}`; }).join(" · ") + ". Höhere Quoten schwanken stark; ein Vorteil ist nicht belegt." : ""}</div>`; };
     return `<div class="stack">${honest()}<section class="sect"><h2>Zeugnis: echte Tipps (Papierwetten)</h2>${live}${detail}</section>
-    <section class="sect"><h2>Zeugnis: Backtest</h2>${bt ? `<div class="hint">Gleiche Bewertungslogik auf vergangenen Spielen (Walk-forward; NFL vereinfacht ohne Wetter/QB/EPA). Stand ${esc(new Date(bt.generatedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }))}.</div>${btSect("fb", "Fußball")}${btSect("nfl", "NFL")}` : `<div class="hint">Backtest-Daten fehlen (data/expert_bt.json).</div>`}</section>${rgHint()}</div>`;
+    ${slipZeugnis()}<section class="sect"><h2>Zeugnis: Backtest</h2>${bt ? `<div class="hint">Gleiche Bewertungslogik auf vergangenen Spielen (Walk-forward; NFL vereinfacht ohne Wetter/QB/EPA). Stand ${esc(new Date(bt.generatedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }))}.</div>${btSect("fb", "Fußball")}${btSect("nfl", "NFL")}` : `<div class="hint">Backtest-Daten fehlen (data/expert_bt.json).</div>`}</section>${rgHint()}</div>`;
   }
-  function view(sub) { const body = sub === "spiele" ? viewSpiele() : sub === "value" ? viewValue() : sub === "schein" ? viewSchein() : sub === "zeugnis" ? viewZeugnis() : viewTipps(); return header("Tippexperte", "Sucht in allen anstehenden Spielen die stärksten Beine") + `<div class="stack">${d.subnav()}${body}</div>`; }
+  /* ---------- Tagesscheine ---------- */
+  let slipMemo = null, slipLogP = null;
+  const slipDay = () => { const days = daysOf(); const r = resolved(); return r.all ? (days.includes(S.today) ? S.today : days[0] || S.today) : r.day; };
+  function daySlips(day) {
+    const X = data(); if (slipMemo && slipMemo.X === X && slipMemo.day === day) return slipMemo.v;
+    const meta = (key) => { const r = X.rowOf.get(key); return r ? { ts: r.g.ts, day: gDay(r.g), title: gTitle(r.g), comp: S.model.compName(r.g.comp) } : null; };
+    const v = E.buildDaySlips(X.all, { day, meta }); slipMemo = { X, day, v }; return v;
+  }
+  /** Protokoll der Tagesscheine (data/slips.json) erst bei Bedarf laden, mit Zwischenspeicher für offline. */
+  function slipLog() {
+    if (S.slipLog !== undefined) return S.slipLog;
+    if (!slipLogP) slipLogP = (async () => { let j = null; try { const r = await fetch("data/slips.json", { cache: "no-cache" }); if (r.ok) j = await r.json(); } catch (e) { /* offline */ }
+      if (j && j.slips) { S.slipLog = j.slips; try { await S.store.set("slipsCache", j.slips); } catch (e) { /* Speicher voll */ } } else S.slipLog = (await S.store.get("slipsCache", null)) || [];
+      render(); })();
+    return null;
+  }
+  const slipLegHtml = (l) => `<li class="xsl"><div class="xsl-h"><span class="xsl-t">${esc(String(l.ts).slice(11, 16))}</span><b>${esc(l.title)}</b></div>
+    <div class="xsl-l">${esc(l.label)}</div><div class="bkrow"><span class="bk bk-ok" data-bk="ok">Buchmacher <b>${D(l.o, 2)}</b>${l.src ? ` <span class="bk-s">(${esc(l.src)})</span>` : ""}</span><span class="hint">Modell ${pc(l.p)} · Markt ${pc(l.ip)}</span></div></li>`;
+  function slipCard(x, i) {
+    const B = x.band; if (!x.slip) return `<article class="card xslip xslip-none" data-band="${B.id}"><div class="meta"><span>Schein ${i + 1} · ${esc(B.l)}</span><span>kein Schein</span></div><div class="xleg"><b>Kein Schein in diesem Band.</b></div><div class="hint">${esc(x.why)}</div></article>`;
+    const sl = x.slip; const inSlip = sl.legs.every((l) => slip().some((q) => q.key === l.key && q.id === l.id));
+    return `<article class="card xslip" data-band="${B.id}"><div class="meta"><span>Schein ${i + 1} · ${esc(B.l)}</span><span>${sl.legs.length} Beine</span></div>
+      <div class="xnums"><div><b>${D(sl.o, 2)}</b><span>Gesamtquote</span></div><div><b>${pc(sl.p)}</b><span>Modell-Chance</span></div><div><b>${sl.ip === null ? "–" : pc(sl.ip)}</b><span>Markt-Chance</span></div><div>${pill({ t: sl.r.t, l: sl.r.l })}</div></div>
+      <ul class="xslegs">${sl.legs.map(slipLegHtml).join("")}</ul>
+      <div class="hint">Gewinn bei 10 € Einsatz: ${D(sl.o * 10 - 10, 2)} €, wenn alle Beine treffen. Die Modell-Chance ist das Produkt der Beinchancen (unabhängige Spiele).</div>
+      <div class="row"><button class="btn grow" data-act="xslipadd" data-v="${B.id}" ${inSlip ? "disabled" : ""}>${inSlip ? "Im Schein" : "+ Schein"}</button></div></article>`;
+  }
+  function viewTag() {
+    const X = data(); const day = slipDay(); const days = daysOf(); const counts = {};
+    for (const [key, tips] of X.byKey) { const r = X.rowOf.get(key); if (r && tips.some((t) => E.priceOf(t))) { const d = gDay(r.g); counts[d] = (counts[d] || 0) + 1; } }
+    const dp = datePicker({ days, counts, inputId: "x-pdate" }); const res = daySlips(day);
+    return `<div class="stack">${honest()}${dp}
+      <section class="sect"><h2>Tagesscheine · ${esc(day === S.today ? "heute" : dayName(day))}</h2>
+      <div class="hint xmethod"><b>Methode:</b> ${esc(E.SLIP_METHOD)}</div>${fold("Genauer: so wird ein Schein gebaut", `<div class="hint">${esc(E.SLIP_DETAIL)}</div>`, { id: "xslipd" })}
+      <div class="hint">${res.nGames} Spiele mit echten Quoten im Rennen, ${res.nLegs} mögliche Beine. Nur Spiele, die noch nicht begonnen haben.</div>
+      ${res.slips.map(slipCard).join("")}</section>${rgHint()}</div>`;
+  }
+  function slipZeugnis() {
+    const log = slipLog(); const bt = S.auto && S.auto.expertBt;
+    const btRows = (sp, lab) => { const v = bt && bt[sp] && bt[sp].slips && bt[sp].slips["trust" + E.SLIP.trust]; if (!v) return ""; return E.SLIP_BANDS.map((b) => { const a = v[b.id] && v[b.id].all; return a && a.n ? `<tr><td>${esc(lab)} · ${esc(b.l)}</td><td class="r">${a.n}</td><td class="r">${pc(a.hit)}</td><td class="r">${pc(a.pm)}</td><td class="r">${a.ipm ? pc(a.ipm) : "–"}</td><td class="r">${SG(a.roi * 100, 1).replace("-", "−")} %</td></tr>` : ""; }).join(""); };
+    const head = `<thead><tr><th>Schein</th><th class="r">n</th><th class="r">getroffen</th><th class="r">Modell</th><th class="r">Markt</th><th class="r">ROI</th></tr></thead>`;
+    let live = `<div class="hint">Protokoll wird geladen …</div>`;
+    if (log) { const rep = E.slipReport(log, (S.auto && S.auto.predlog) || []);
+      const rows = E.SLIP_BANDS.map((b) => { const a = rep.byBand[b.id]; return `<tr><td>${esc(b.l)}</td><td class="r">${a.n}${a.open ? ` <small>(+${a.open} offen)</small>` : ""}</td><td class="r">${a.n ? pc(a.hit) : "–"}</td><td class="r">${a.n ? pc(a.pm) : "–"}</td><td class="r">${a.n && a.ipm ? pc(a.ipm) : "–"}</td><td class="r">${a.n ? SG(a.roi * 100, 1).replace("-", "−") + " %" : "–"}</td></tr>`; }).join("");
+      const recent = rep.rows.slice(0, 24).map((r) => `<tr><td>${esc(dayName(r.day))}</td><td>${esc(E.SLIP_BAND_OF[r.band].l)}</td><td class="r">${D(r.o, 2)}</td><td class="r">${pc(r.p)}</td><td class="r">${r.res.st === "win" ? "✓ +" + D(r.res.pnl, 2) : r.res.st === "lose" ? "✗ −1,00" : r.res.st === "void" ? "ungültig" : "offen"}</td></tr>`).join("");
+      live = rep.rows.length ? `<table class="t">${head}<tbody>${rows}</tbody></table><div class="hint">Je Tag und Band ein Schein, protokolliert bis zum ersten Anstoß. Getroffen heißt: alle Beine getroffen; ein Bein mit „Einsatz zurück“ zählt als Quote 1,0. ROI bei 1 Einheit je Schein zur echten Gesamtquote. ${rep.all.n < 30 ? "<b>Noch wenige abgerechnete Scheine – erst ab etwa 30 je Band aussagekräftig.</b>" : ""}</div>
+        ${fold("Einzelne Scheine (neueste zuerst)", `<table class="t"><thead><tr><th>Tag</th><th>Band</th><th class="r">Quote</th><th class="r">Modell</th><th class="r">Ergebnis</th></tr></thead><tbody>${recent}</tbody></table>`, { id: "xslipl" })}` : `<div class="hint">Noch keine protokollierten Scheine. Die Pipeline legt sie ab Version 1.8.0 bei jedem Lauf an und rechnet sie nach den Spielen automatisch ab.</div>`; }
+    const btt = btRows("fb", "Fußball") + btRows("nfl", "NFL");
+    return `<section class="sect"><h2>Zeugnis: Tagesscheine</h2>${live}${btt ? `<h3 class="xh3">Backtest der Schein-Methode</h3><table class="t">${head}<tbody>${btt}</tbody></table><div class="hint">Walk-forward auf vergangenen Spieltagen, nur mit Märkten, für die es historische Quoten gibt (Fußball: 1X2 und Über/Unter 2,5; NFL: Sieger, Spread, Total), Eröffnungskurse. Ein ROI unter 0 heißt: die Marge frisst den Vorteil.</div>` : ""}</section>`;
+  }
+  function view(sub) { const body = sub === "tag" ? viewTag() : sub === "spiele" ? viewSpiele() : sub === "value" ? viewValue() : sub === "schein" ? viewSchein() : sub === "zeugnis" ? viewZeugnis() : viewTipps(); return header("Tippexperte", "Sucht in allen anstehenden Spielen die stärksten Beine") + `<div class="stack">${d.subnav()}${body}</div>`; }
   async function act(a, b, v) {
     const U = u(); switch (a) {
       case "xband": U.exBand = v; U.exN = 20; break; case "xjband": U.exJBand = v; break; case "zband": U.zBand = v; break; case "zsp": U.zSp = v; break; case "ztier": U.zTier = v; break; case "zrange": U.zRange = v; break; case "zhit": U.zHit = v; break; case "zmore": U.zN = Math.max(U.zN || 30, (E.report((S.auto && S.auto.predlog) || []).rows || []).length); break; case "xsp": U.exSp = v; break; case "xsort": U.exSort = v; break; case "xall": U.exAll[v] = true; { const id = "xg-" + v.replace(/[^a-z0-9]/gi, "").slice(-40); S.foldState[id] = true; S.foldState.xbets = true; } break; case "xspiele": location.hash = "#/experte/spiele"; return true; case "xodds": U.exOdds = v; break; case "xmore": U.exN += 20; break;
       case "xadd": { const l = { key: b.dataset.k, id: b.dataset.m }; if (!slip().some((x) => x.key === l.key && x.id === l.id)) { slip().push(l); await save(); toast("Zum Schein hinzugefügt (" + slip().length + " Beine)"); } break; }
       case "xshare": { const legs = legsOfSlip().filter((l) => !l.gone); if (!legs.length) return true; const tot = Number(String(S.settings.exTotal || "").replace(",", ".")); const ev = E.slipEval(legs, { totalOdds: tot > 1 ? tot : undefined });
         const text = PL.slipText(legs, ev, gTitle, S.model.fmtTs); await shareSlip(text, v === "img"); return true; }
+      case "xslipadd": { const res = daySlips(slipDay()); const x = res.slips.find((y) => y.band.id === v); if (!x || !x.slip) return true; let n = 0; for (const l of x.slip.legs) if (!slip().some((q) => q.key === l.key && q.id === l.id)) { slip().push({ key: l.key, id: l.id }); n++; } await save(); toast("Schein übernommen (" + slip().length + " Beine im Schein)"); break; }
       case "xdel": slip().splice(Number(v), 1); await save(); break;
       case "xclear": S.settings.exSlip = []; S.settings.exTotal = ""; await save(); break;
       case "xtake": { const { s } = safeList(); const X = data(); const pr = resolved(); let list; if (!pr.all) list = E.suggestSlips(s, X.byKey, X.cells, {}); else { list = []; const by = new Map(); for (const t of s) { const r = X.rowOf.get(t.key); if (!r) continue; const day = gDay(r.g); if (!by.has(day)) by.set(day, []); by.get(day).push(t); } for (const [, ls] of [...by.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) list.push(...E.suggestSlips(ls, X.byKey, X.cells, {})); } const sg = list[Number(v)]; if (sg) { S.settings.exSlip = sg.legs.map((l) => ({ key: l.key, id: l.id })); S.settings.exTotal = ""; await save(); toast("Vorschlag übernommen – trage die Quoten deines Buchmachers ein."); window.scrollTo(0, 0); } break; }
@@ -285,5 +345,5 @@ export function createExpert(d) {
   }
   /** Kurzinfo für Top-Tipps: Anzahl solider Tipps am gewählten Tag (bzw. allen Tagen). */
   function teaser() { try { const X = data(); const pr = resolved(); const s = E.safePicks(X.all.filter((t) => { const r = X.rowOf.get(t.key); return r && inPick(gDay(r.g), pr); }), { pMax: 1 / 1.2 }).filter((t) => t.rating.k === "solide"); return s.length; } catch (e) { return 0; } }
-  return { view, act, onChange, teaser, data, gameBets };
+  return { view, act, onChange, teaser, data, gameBets, warm };
 }

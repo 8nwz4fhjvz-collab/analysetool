@@ -28,7 +28,7 @@ async function newCtx(o = {}) {
   // Standard: ohne Auto-Daten (alte Tests prüfen das manuelle Verhalten); newCtx({ auto: true }) liefert Auto-Daten, Prognose-Log und Lernstand.
   // Deterministisch: feste Uhrzeit (Seite) und eingefrorene Daten-Dateien (Snapshot, Auto-Daten, Lernstand) aus tests/fixtures/data, damit die Tests nicht mit dem Datum altern.
   await ctx.clock.setFixedTime(o.now || FIXED);
-  await ctx.route(/\/data\/(snapshot|auto|learn|predlog|results|esports_battle|expert_bt|fb_team)\.json(\?.*)?$/, (route) => { const n = route.request().url().match(/\/data\/(\w+)\.json/)[1]; if (o.predlog && n === "predlog") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(o.predlog) }); const f = path.join(FX, "data", n + ".json"); if (!o.auto && n !== "snapshot") return route.fulfill({ status: 204, body: "" }); return route.fulfill({ status: 200, contentType: "application/json", body: fs.readFileSync(f) }); });
+  await ctx.route(/\/data\/(snapshot|auto|learn|predlog|results|esports_battle|expert_bt|fb_team|slips)\.json(\?.*)?$/, (route) => { const n = route.request().url().match(/\/data\/(\w+)\.json/)[1]; if (o.predlog && n === "predlog") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(o.predlog) }); const f = path.join(FX, "data", n + ".json"); if (!o.auto && n !== "snapshot") return route.fulfill({ status: 204, body: "" }); return route.fulfill({ status: 200, contentType: "application/json", body: fs.readFileSync(f) }); });
   return ctx;
 }
 // Headless-Chromium sendet "HeadlessChrome" in den Client-Hints (sec-ch-ua). ESPN beantwortet das mit 403/Verbindungsabbruch.
@@ -36,7 +36,7 @@ async function newCtx(o = {}) {
 async function maskHeadless(ctx, page) { const c = await ctx.newCDPSession(page); await c.send("Emulation.setUserAgentOverride", { userAgent: iphone.userAgent, userAgentMetadata: { brands: [{ brand: "Chromium", version: "130" }, { brand: "Not?A_Brand", version: "99" }], fullVersion: "130.0.0.0", platform: "iOS", platformVersion: "16.0", architecture: "", model: "", mobile: true } }); }
 async function open(ctx, qs = "?nolive&nosw", hash = "") {
   const page = await ctx.newPage(); await maskHeadless(ctx, page); const errs = []; page.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); }); page.on("pageerror", (e) => errs.push("PAGEERROR " + e.message));
-  await page.goto(BASE + qs + hash, { waitUntil: "load" }); await page.waitForSelector("html[data-ready]", { timeout: 20000 }); page.errs = errs; return page;
+  await page.goto(BASE + qs + hash, { waitUntil: "load" }); await page.waitForSelector("html[data-bg]", { timeout: 20000 }); page.errs = errs; return page;
 }
 const tab = (page, name) => page.click(`#tabbar button[aria-label="${name}"]`);
 const shot = async (page, name) => { await page.waitForSelector("#toast", { state: "hidden", timeout: 9000 }).catch(() => {}); await page.waitForTimeout(500); await page.screenshot({ path: path.join(SCREENS, name + ".png") }); };
@@ -57,9 +57,9 @@ test("Manifest, Icons und iOS-Metatags sind im Browser erreichbar", async () => 
   eq(metas.cap, "yes", "capable"); assert(/viewport-fit=cover/.test(metas.vp), "viewport-fit"); eq(metas.ti, "Analysetool", "Titel"); eq(metas.touch, "icons/apple-touch-icon.png", "touch icon"); await ctx.close();
 });
 test("Service Worker: registriert, kontrolliert die Seite, App startet offline", async () => {
-  const ctx = await newCtx(); const p = await open(ctx, "?nolive"); await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await p.waitForSelector("html[data-ready]");
+  const ctx = await newCtx(); const p = await open(ctx, "?nolive"); await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await p.waitForSelector("html[data-bg]");
   eq(await p.evaluate(() => !!navigator.serviceWorker.controller), true, "controller"); const keys = await p.evaluate(() => caches.keys()); assert(keys.some((k) => k.startsWith("analysetool-shell")) && keys.some((k) => k.startsWith("analysetool-data")), "Caches " + keys);
-  await ctx.setOffline(true); await p.reload(); await p.waitForSelector("html[data-ready]", { timeout: 15000 }); assert((await p.locator(".card").count()) > 20, "Karten offline"); assert(/offline|Snapshot/.test(await p.locator(".status").first().innerText()), "Status offline");
+  await ctx.setOffline(true); await p.reload(); await p.waitForSelector("html[data-bg]", { timeout: 15000 }); assert((await p.locator(".card").count()) > 20, "Karten offline"); assert(/offline|Snapshot/.test(await p.locator(".status").first().innerText()), "Status offline");
   await p.click("[data-act=refresh]"); await p.waitForSelector("#toast:not([hidden])"); const tt = await p.locator("#toast").innerText(); assert(/Offline|Keine Live-Quelle erreichbar/.test(tt), "Offline-Hinweis: " + tt); await ctx.close();
 });
 test("Navigation: Tab-Leiste, Unterbereiche, Zurück-Taste", async () => {
@@ -94,9 +94,9 @@ test("Analyse: Fußball-Spiel, eigene Quoten, NFL-Spiel mit Wetter, freie Paarun
   const ctx = await newCtx(); const p = await open(ctx, "?nolive&nosw", "#/analyse/spiel"); await p.waitForSelector(".pbar.big");
   const txt = await p.locator("#app").innerText(); assert(/Märkte/.test(txt) && /Über 2,5/.test(txt) && /Correct-Score-Heatmap/.test(txt), "Fußball-Detail"); eq(await p.locator(".heat > div:not(.ax)").count(), 49, "Heatmap 7x7");
   await p.click("details[data-fold=odds] summary"); await p.fill("#o1", "2,10"); await p.fill("#o2", "3,40"); await p.fill("#o3", "3,60"); await p.click("[data-act=saveOdds]"); await p.waitForSelector("text=Modell gegen Markt"); assert(/Value/.test(await p.locator("#app").innerText()), "Value-Tabelle");
-  await p.reload(); await p.waitForSelector("html[data-ready]"); assert(await p.locator("text=Modell gegen Markt").count() >= 0, "reload ok"); // Quoten bleiben (IndexedDB)
+  await p.reload(); await p.waitForSelector("html[data-bg]"); assert(await p.locator("text=Modell gegen Markt").count() >= 0, "reload ok"); // Quoten bleiben (IndexedDB)
   const sv = await p.evaluate(async () => JSON.stringify(await window.__app.S.store.get("oddsOverrides", {}))); assert(/2\.10\/3\.40\/3\.60/.test(sv), "Quoten persistiert " + sv);
-  const nflId = await p.evaluate(() => window.__app.S.model.GAMES.find((g) => g.sp === "nfl" && window.__app.S.model.NFL_WX_[g.ts + "|" + g.h]).id); await p.goto(BASE + "?nolive&nosw#/analyse/spiel/" + nflId); await p.waitForSelector("html[data-ready]"); await p.waitForSelector(".cols");
+  const nflId = await p.evaluate(() => window.__app.S.model.GAMES.find((g) => g.sp === "nfl" && window.__app.S.model.NFL_WX_[g.ts + "|" + g.h]).id); await p.goto(BASE + "?nolive&nosw#/analyse/spiel/" + nflId); await p.waitForSelector("html[data-bg]"); await p.waitForSelector(".cols");
   const nt = await p.locator("#app").innerText(); assert(/Margenverteilung/.test(nt) && /Wetter \(Open-Meteo/.test(nt) && /ESPN-Verletzungen/.test(nt), "NFL-Detail"); assert((await p.locator(".cols .col").count()) > 40, "Säulen");
   await p.goto(BASE + "?nolive&nosw#/analyse/fussball"); await p.waitForSelector("#f-fbh"); const before = await p.locator(".pbar.big .labels").first().innerText(); const opts = await p.locator("#f-fbh option").allInnerTexts(); assert(opts.length > 300, "Teams " + opts.length);
   await p.selectOption("#f-fba", { index: 40 }); await p.waitForTimeout(200); assert(before !== (await p.locator(".pbar.big .labels").first().innerText()), "Paarung ändert Ergebnis");
@@ -104,7 +104,7 @@ test("Analyse: Fußball-Spiel, eigene Quoten, NFL-Spiel mit Wetter, freie Paarun
 });
 test("Prognose-Log: speichern, Neustart, Ergebnis, Brier/Treffer (IndexedDB)", async () => {
   const ctx = await newCtx(); const p = await open(ctx, "?nolive&nosw", "#/analyse/spiel"); eq(await p.evaluate(() => window.__app.S.store.backend), "indexeddb", "Backend");
-  await p.click("[data-act=savePred]"); await p.waitForSelector("#toast:not([hidden])"); await p.goto(BASE + "?nolive&nosw#/quoten/log"); await p.waitForSelector("html[data-ready]"); await p.waitForSelector(".logres");
+  await p.click("[data-act=savePred]"); await p.waitForSelector("#toast:not([hidden])"); await p.goto(BASE + "?nolive&nosw#/quoten/log"); await p.waitForSelector("html[data-bg]"); await p.waitForSelector(".logres");
   await p.reload(); await p.waitForSelector(".logres"); eq(await p.locator(".list .item").count(), 1, "nach Neustart noch da"); await p.fill(".logres", "2:1"); await p.click("[data-act=logRes]"); await p.waitForSelector("text=Brier-Score"); const t = await p.locator("#app").innerText(); assert(/Treffer|kein Treffer/.test(t) && /Trefferquote/.test(t), "Auswertung");
   const brier = parseFloat((await p.locator(".metric:has-text('Brier') b").innerText()).replace(",", ".")); assert(brier >= 0 && brier <= 2, "Brier " + brier); await p.click("[data-act=logDel]"); await p.waitForSelector("text=Noch keine Prognose"); await ctx.close();
 });
@@ -125,7 +125,7 @@ test("Rechner: Umrechnung, Marge, Kelly", async () => {
 });
 test("Dunkelmodus: automatisch per System, manuell umschaltbar und gespeichert", async () => {
   const ctx = await newCtx({ dark: true }); const p = await open(ctx); const bg = () => p.evaluate(() => getComputedStyle(document.body).backgroundColor); eq(await bg(), "rgb(13, 13, 16)", "dunkel automatisch");
-  await tab(p, "Mehr"); await p.click('.seg button:has-text("Daten & Live")'); await p.click("details[data-fold=theme] summary"); await p.click('.seg button:has-text("Hell")'); await p.waitForTimeout(150); eq(await bg(), "rgb(246, 246, 249)", "manuell hell"); await p.reload(); await p.waitForSelector("html[data-ready]"); eq(await bg(), "rgb(246, 246, 249)", "Einstellung gespeichert"); await ctx.close();
+  await tab(p, "Mehr"); await p.click('.seg button:has-text("Daten & Live")'); await p.click("details[data-fold=theme] summary"); await p.click('.seg button:has-text("Hell")'); await p.waitForTimeout(150); eq(await bg(), "rgb(246, 246, 249)", "manuell hell"); await p.reload(); await p.waitForSelector("html[data-bg]"); eq(await bg(), "rgb(246, 246, 249)", "Einstellung gespeichert"); await ctx.close();
   const c2 = await newCtx(); const p2 = await open(c2); eq(await p2.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(246, 246, 249)", "hell automatisch"); await c2.close();
 });
 test("Layout: kein horizontales Scrollen, Tab-Leiste groß genug, Safe-Area-Padding", async () => {
@@ -138,7 +138,7 @@ test("Live (Mock der Quellen): Aktualisierung, Statusanzeige, Persistenz, Fehler
   const st = await p.evaluate(() => window.__app.S.liveStatus); assert(st.length >= 30, "Abrufe " + st.length); assert(st.every((s) => s.ok || /openmeteo/.test(s.id) === false), "Fehler: " + JSON.stringify(st.filter((s) => !s.ok)));
   const hosts = new Set(log.map((u) => new URL(u).host)); for (const h of ["api.openligadb.de", "site.api.espn.com", "raw.githubusercontent.com", "api.open-meteo.com", "geocoding-api.open-meteo.com"]) assert(hosts.has(h), "Host " + h);
   const info = await p.evaluate(() => { const A = window.__app; const n = A.S.activeLive; return { fix: n.fix.length, nfl: n.nfl.fix.length, wx: Object.keys(n.nfl.wx).length, pre: n.nfl.pre.split(" ").length }; }); eq(info.fix, 234, "Spiele"); eq(info.nfl, 14, "NFL-Spiele"); assert(info.wx >= 8, "Wetter " + info.wx); eq(info.pre, 32, "Elo-Teams");
-  await p.reload(); await p.waitForSelector("html[data-ready]"); assert(/Live /.test(await p.locator(".status").first().innerText()), "Live-Stand nach Neustart gespeichert");
+  await p.reload(); await p.waitForSelector("html[data-bg]"); assert(/Live /.test(await p.locator(".status").first().innerText()), "Live-Stand nach Neustart gespeichert");
   await tab(p, "Mehr"); await p.click('.seg button:has-text("Daten & Live")'); const tt = await p.locator("table.t").first().innerText(); assert(/OpenLigaDB[\s\S]*ok/.test(tt) && /nflverse/.test(tt), "Quellen-Tabelle");
   const c2 = await newCtx(); await mockLive(c2, [], { fail: /(openligadb|nfldata|games\.csv)/ }); const p2 = await open(c2, "?nosw"); await p2.waitForFunction(() => /Quelle/.test(document.querySelector(".status")?.textContent || ""), null, { timeout: 30000 });
   const n2 = await p2.evaluate(() => ({ cards: document.querySelectorAll(".card").length, bl: window.__app.S.model.GAMES.filter((g) => g.comp === "BL1").length, nfl: window.__app.S.model.GAMES.filter((g) => g.sp === "nfl").length })); assert(n2.cards > 20 && n2.bl > 0 && n2.nfl === 14, "Ausfall: Snapshot bleibt " + JSON.stringify(n2)); await ctx.close(); await c2.close();
@@ -156,7 +156,7 @@ test("Import: football-data-CSV ordnet Quoten zu, alter Snapshot wird abgelehnt"
   await p.click("details[data-fold=snap] summary").catch(() => {}); fs.writeFileSync("/tmp/old_snapshot.json", JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(root, "data/snapshot.json"), "utf8")), generatedAt: "2026-11-01T10:00:00+01:00" })); await p.setInputFiles("#snapfile", "/tmp/old_snapshot.json"); await p.waitForFunction(() => /nicht neuer/.test(document.querySelector("#snapres")?.textContent || "")); await ctx.close();
 });
 test("Fallback-Speicher: ohne IndexedDB (?nostore) laufen Log und Tracker über localStorage", async () => {
-  const ctx = await newCtx(); const p = await open(ctx, "?nolive&nosw&nostore", "#/analyse/spiel"); const be = await p.evaluate(() => window.__app.S.store.backend); eq(be, "localstorage", "Backend"); await p.click("[data-act=savePred]"); await p.goto(BASE + "?nolive&nosw&nostore#/quoten/log"); await p.waitForSelector("html[data-ready]"); await p.waitForSelector(".logres"); await ctx.close();
+  const ctx = await newCtx(); const p = await open(ctx, "?nolive&nosw&nostore", "#/analyse/spiel"); const be = await p.evaluate(() => window.__app.S.store.backend); eq(be, "localstorage", "Backend"); await p.click("[data-act=savePred]"); await p.goto(BASE + "?nolive&nosw&nostore#/quoten/log"); await p.waitForSelector("html[data-bg]"); await p.waitForSelector(".logres"); await ctx.close();
 });
 test("Jahreswechsel/Tageswechsel: andere Tage zeigen andere Spiele, leerer Tag hat Hinweis", async () => {
   const ctx = await newCtx(); const p = await open(ctx); const n0 = await p.locator(".card").count(); await p.click('[data-act=dshift][data-v="1"]'); await p.waitForTimeout(200); const n1 = await p.locator(".card").count(); assert(n1 > 0 && n1 !== n0, `Folgetag ${n1} vs ${n0}`);
@@ -216,7 +216,7 @@ test("Eigener Fit: Snapshot-Ligadaten, Teamstärken, Backtest (Brier/Log-Loss/RP
   await p.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true))); await p.click("[data-act=btRun]"); await p.waitForSelector("svg[aria-label='Kalibrierungsdiagramm']", { timeout: 60000 }); await p.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
   const txt = await p.locator("main, .app").first().innerText(); assert(/Brier/.test(txt) && /Log-Loss/.test(txt) && /RPS/.test(txt), "Gütemaße"); assert(/ROI-Backtest/.test(txt) && /keine historischen Quoten/.test(txt), "ROI-Hinweis ohne Quoten"); assert(/Ensemble/.test(txt), "Ensemble");
   const nums = await p.evaluate(() => window.__app.T.run.bt.length); assert(nums >= 1, "Backtest-Ergebnis vorhanden"); const w = await p.evaluate(() => document.documentElement.scrollWidth); assert(w <= 390, "scrollWidth " + w);
-  await p.reload(); await p.waitForSelector("html[data-ready]"); await p.waitForSelector('[aria-label="Werkzeug"]'); await toolTab(p, "fit"); await p.waitForSelector("table.t", { state: "attached" }); assert((await p.evaluate(() => window.__app.T.run.F.parsed.ms.length)) === nm, "Fit-Daten nach Neustart erhalten"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+  await p.reload(); await p.waitForSelector("html[data-bg]"); await p.waitForSelector('[aria-label="Werkzeug"]'); await toolTab(p, "fit"); await p.waitForSelector("table.t", { state: "attached" }); assert((await p.evaluate(() => window.__app.T.run.F.parsed.ms.length)) === nm, "Fit-Daten nach Neustart erhalten"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
 test("Eigener Fit: eingefügte CSV mit Quoten, ROI-Backtest; schlechte Eingaben liefern keine Auswertung", async () => {
   const ctx = await newCtx(); const p = await open(ctx, "?nolive&nosw", WZ); await toolTab(p, "fit"); await p.fill("#fit-text", "Quatsch\nohne Struktur"); await p.press("#fit-text", "Tab"); await p.waitForTimeout(300); const t0 = await p.locator(".app").innerText(); assert(!/Teamstärken \(Maximum/.test(t0) || /Zu wenige|keine|nicht/i.test(t0), "keine Auswertung bei Müll");
@@ -252,7 +252,7 @@ test("Lernschleife: gespeicherte Prognosen werden mit geholten Ergebnissen abgeg
   // Export / Import Rundlauf
   await p.evaluate(() => { location.hash = "#/analyse/werkzeuge"; }); await toolTab(p, "lern"); await openFold(p, "lern-bak"); const dl = p.waitForEvent("download"); await p.evaluate(() => document.querySelector("[data-act=export]").click()); const d = await dl; const fp = path.join(here, "export-test.json"); await d.saveAs(fp); const j = JSON.parse(fs.readFileSync(fp, "utf8")); fs.unlinkSync(fp);
   assert(Array.isArray(j.preds) && j.preds.length >= 28, "Export enthält Prognosen"); assert(j.kv && ("results" in j.kv) && ("learned" in j.kv), "Export enthält Lernzustand " + Object.keys(j.kv || {}));
-  await p.evaluate(async () => { await window.__app.S.store.clearAll(); }); await p.reload(); await p.waitForSelector("html[data-ready]"); assert((await p.evaluate(async () => (await window.__app.S.store.preds.all()).length)) === 0, "geleert");
+  await p.evaluate(async () => { await window.__app.S.store.clearAll(); }); await p.reload(); await p.waitForSelector("html[data-bg]"); assert((await p.evaluate(async () => (await window.__app.S.store.preds.all()).length)) === 0, "geleert");
   fs.writeFileSync(path.join(here, "import-test.json"), JSON.stringify(j)); await p.evaluate(() => { location.hash = "#/analyse/werkzeuge"; }); await toolTab(p, "lern"); await openFold(p, "lern-bak"); await p.setInputFiles("#impfile", path.join(here, "import-test.json")); await p.waitForTimeout(800); fs.unlinkSync(path.join(here, "import-test.json"));
   const back = await p.evaluate(async () => ({ n: (await window.__app.S.store.preds.all()).length, learned: window.__app.T.st.learned && window.__app.T.st.learned.fb.n })); assert(back.n >= 28 && back.learned >= 20, "Import stellt her " + JSON.stringify(back)); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
@@ -325,7 +325,7 @@ test("Auto: Prognosen werden ohne Knopfdruck protokolliert, Server-Log wird übe
   const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/quoten/log"); const info = await p.evaluate(async () => { const ps = await window.__app.S.store.preds.all(); return { n: ps.length, auto: ps.filter((x) => x.logged).length, srv: ps.filter((x) => x.fromServer).length, bets: ps.filter((x) => x.bet).length, noRes: ps.filter((x) => x.result).length, hasLocal: ps.filter((x) => x.logged && !x.fromServer).length }; });
   assert(info.n > 200, "Log gefüllt: " + JSON.stringify(info)); assert(info.srv > 200 && info.bets > 10, "Server-Log + Paper-Wetten " + JSON.stringify(info)); assert(/automatisch protokolliert/.test(await p.locator("#app").innerText()), "Log-Ansicht"); assert((await p.locator(".list .item").count()) <= 41, "Liste begrenzt"); await p.click("[data-act=logMore]"); await p.waitForTimeout(300); assert((await p.locator(".list .item").count()) > 41, "Mehr anzeigen");
   // Neustart: nichts doppelt
-  await p.reload(); await p.waitForSelector("html[data-ready]"); const n2 = await p.evaluate(async () => (await window.__app.S.store.preds.all()).length); eq(n2, info.n, "kein Duplikat nach Neustart");
+  await p.reload(); await p.waitForSelector("html[data-bg]"); const n2 = await p.evaluate(async () => (await window.__app.S.store.preds.all()).length); eq(n2, info.n, "kein Duplikat nach Neustart");
   await p.evaluate(() => { location.hash = "#/quoten/tracker"; }); await p.waitForSelector("text=Paper-Trading (automatisch)"); const tt = await p.locator("#app").innerText(); assert(/Paper-Wetten/.test(tt) && /Closing-Line-Value/.test(tt) && /Backtest/.test(tt), "Paper-Abschnitt"); assert((await p.locator(".src.a:has-text('Paper')").count()) > 5, "Paper-Pills"); await noScroll(p, "Tracker"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
 test("Auto: Ergebnis mit Verlängerung/Elfmeterschießen gleicht die Prognose automatisch ab (1X2 = Remis nach 90 Minuten)", async () => {
@@ -419,7 +419,7 @@ test("Teamsuche und Favoriten: suchen (ohne Umlaut), ☆ merken, auf Heute mit n
   await p.locator('#tsres [data-act="fav"]').first().click(); await p.waitForFunction(() => /★ Chelsea/.test(document.querySelector("details[data-fold=favs]").textContent)); const f = await p.locator("details[data-fold=favs]").textContent(); assert(/★ Chelsea/.test(f), "Favorit gelistet");
   await p.locator('details[data-fold=favs] .tlist [data-act="open"]').first().click(); await p.waitForSelector(".favrow"); assert(/★ Chelsea/.test(await p.locator(".favrow").textContent()), "Stern in Analyse aktiv");
   await p.locator('.favrow [data-act="fav"]').nth(1).click(); await p.waitForTimeout(150); eq(await p.evaluate(() => window.__app.S.settings.favs.length), 2, "zweiter Favorit");
-  await p.reload(); await p.waitForSelector("html[data-ready]"); eq(await p.evaluate(() => window.__app.S.settings.favs.length), 2, "gespeichert");
+  await p.reload(); await p.waitForSelector("html[data-bg]"); eq(await p.evaluate(() => window.__app.S.settings.favs.length), 2, "gespeichert");
   await p.evaluate(() => { location.hash = "#/heute"; }); await p.waitForSelector("details[data-fold=favs]"); await p.fill("#f-tsearch", "lions"); await p.waitForSelector("#tsres .tlist li"); assert(/Detroit/.test(await p.locator("#tsres").textContent()), "NFL-Suche");
   await noScroll(p, "Favoriten"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
@@ -588,7 +588,7 @@ test("Schein-Assistent: Tipp übernehmen, eigene NFL-Beine (Handicap, Über) mit
   const v1 = await p.locator(".xverdict").first().innerText(); assert(/Same-Game: 2 Beine zusammen/.test(v1), "Korrelation: " + v1); assert(/Trefferchance \d+ %/.test(v1), "Trefferchance");
   await p.fill("#x-total", "3,4"); await p.locator("#x-total").dispatchEvent("change"); await p.waitForTimeout(300); const v2 = await p.locator(".xverdict").first().innerText();
   assert(/Angebotene Quote 3,40/.test(v2), "Gesamtquote: " + v2); assert(/Erwartungswert [+−-]?\d/.test(v2), "EV"); assert(/Einsatz: (Einsatzempfehlung: 0 €|Einsatz höchstens)/.test(v2), "Einsatz: " + v2); assert(/2,00 €|höchstens [\d,]+ %/.test(v2), "Budget berücksichtigt");
-  await p.reload(); await p.waitForSelector("html[data-ready]"); await p.waitForSelector(".xlrow"); eq(await p.locator(".xlegs").first().locator(".xlrow").count(), 3, "bleibt nach Neustart");
+  await p.reload(); await p.waitForSelector("html[data-bg]"); await p.waitForSelector(".xlrow"); eq(await p.locator(".xlegs").first().locator(".xlrow").count(), 3, "bleibt nach Neustart");
   await p.locator(".xlegs").first().locator("[data-act=xdel]").first().click(); await p.waitForTimeout(300); eq(await p.locator(".xlegs").first().locator(".xlrow").count(), 2, "Bein entfernt");
   const kinds = await p.locator("article.card .meta span").allInnerTexts(); assert(kinds.some((k) => /2er-Kombi/.test(k)), "Vorschlag 2er " + kinds); assert(kinds.every((k) => !/[6-9]er-Kombi/.test(k)), "höchstens 5 Beine");
   await p.locator("[data-act=xtake]").first().click(); await p.waitForTimeout(400); eq(await p.locator(".xlegs").first().locator(".xlrow").count(), 2, "Vorschlag übernommen");
@@ -629,7 +629,7 @@ test("Datumsauswahl: Chips Heute/Morgen/Wochentag mit Zähler, Datumsfeld, Alle;
   await p.click('.seg button[data-act=sub][data-v="schein"]'); await p.waitForTimeout(400);
   const kinds = await p.locator("article.card .meta span").allInnerTexts();
   if (kinds.length) { const days = kinds.map((k) => (k.match(/Sa 05\.12|Do 03\.12|Fr 04\.12|Mi 02\.12|So 06\.12/) || [])[0]).filter(Boolean); assert(days.every((d) => d === "Sa 05.12."), "Kombis nur am gewählten Tag: " + kinds.join("; ")); }
-  await p.reload(); await p.waitForSelector("html[data-ready]"); await p.evaluate(() => { location.hash = "#/tipps"; }); await p.waitForSelector(".daypick");
+  await p.reload(); await p.waitForSelector("html[data-bg]"); await p.evaluate(() => { location.hash = "#/tipps"; }); await p.waitForSelector(".daypick");
   eq(await p.locator('.chip[data-v="today"]').getAttribute("aria-pressed"), "true", "nach Neustart wieder Heute");
   eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
   const c2 = await newCtx({ auto: true, now: new Date("2026-12-01T12:00:00+01:00") }); const q = await open(c2, AU, "#/tipps"); await q.waitForSelector(".daypick");
@@ -759,6 +759,37 @@ test("Zeugnis: Bänder in der Tabelle und im Listenfilter, mit Kennzahlen", asyn
   eq(await p.locator(".zsum").getAttribute("data-zn"), "1", "Filter Lotto");
   eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf");
   eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+
+/* ---------- Tagesscheine (1.8.0) ---------- */
+test("Tagesscheine: vier Scheine je Tag mit Quote, Chancen, Buchmacher je Bein, + Schein, Tageswechsel, Zeugnis-Zeile", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/experte/tag"); await p.waitForSelector(".xslip");
+  eq(await p.locator(".xslip").count(), 4, "vier Scheine (oder ehrliche Leere)"); eq(await p.locator("h1").innerText(), "Tippexperte", "Titel"); assert(/Tagesscheine/.test(await p.locator(".seg").first().innerText()), "Unterbereich");
+  assert(/höchsten Trefferchance|Trefferchance/.test(await p.locator(".xmethod").innerText()), "Methode in einem Satz");
+  const made = p.locator(".xslip:not(.xslip-none)"); const n = await made.count(); assert(n >= 1, "mindestens ein Schein im Fixture-Tag");
+  const bands = [[2, 2.2], [3.6, 4.5], [5, 8], [9, 12]];
+  for (let i = 0; i < 4; i++) { const c = p.locator(".xslip").nth(i); if (await c.evaluate((e) => e.classList.contains("xslip-none"))) { assert(/Kein Schein/.test(await c.innerText()) && (await c.locator(".hint").count()) > 0, "Leere mit Begründung"); continue; }
+    const b = await c.locator(".xnums b").allInnerTexts(); const odd = xnum(b[0]), pm = xnum(b[1]) / 100; assert(odd >= bands[i][0] - 0.005 && odd <= bands[i][1] + 0.005, `Quote im Band ${i}: ${odd}`); assert(pm > 0 && pm < 1, "Chance");
+    const legs = c.locator(".xsl"); const nl = await legs.count(); assert(nl >= 2, "mindestens zwei Beine"); const games = await legs.locator(".xsl-h b").allInnerTexts(); eq(new Set(games).size, nl, "ein Bein je Spiel");
+    const prod = (await legs.locator(".bk b").allInnerTexts()).reduce((a, t) => a * xnum(t), 1); assert(Math.abs(prod - odd) / odd < 0.02, `Gesamtquote = Produkt ${prod} vs ${odd}`);
+    assert(/Buchmacher/.test(await legs.first().innerText()) && /\(\w+/.test(await legs.first().locator(".bk").innerText()), "Buchmacher mit Namen"); }
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf");
+  const first = made.first(); const nBefore = await p.evaluate(() => (window.__app.S.settings.exSlip || []).length); await first.locator("[data-act=xslipadd]").click(); await p.waitForTimeout(250);
+  const nAfter = await p.evaluate(() => window.__app.S.settings.exSlip.length); assert(nAfter >= nBefore + 2, "Beine im Schein " + nAfter); assert(await first.locator("[data-act=xslipadd]").isDisabled(), "Knopf zeigt „Im Schein“");
+  await p.click('.seg button[data-act=sub][data-v="schein"]'); await p.waitForSelector(".xlrow"); assert((await p.locator(".xlrow").count()) >= 2, "Beine erscheinen im bestehenden Schein");
+  await p.evaluate(() => { location.hash = "#/experte/tag"; }); await p.waitForSelector(".daypick"); const chips = await p.locator(".daypick .chip").count(); assert(chips >= 3, "Tagesauswahl"); await p.click('.daypick .chip[data-v="tomorrow"]'); await p.waitForTimeout(300);
+  assert(/Tagesscheine · /.test(await p.locator("h2").filter({ hasText: "Tagesscheine ·" }).innerText()), "Tageswechsel"); eq(await p.locator(".xslip").count(), 4, "auch am nächsten Tag vier Karten");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+test("Tagesscheine: Zeugnis rechnet protokollierte Scheine ab (alle Beine, ROI zur Gesamtquote) und zeigt den Backtest", async () => {
+  const pl = JSON.parse(fs.readFileSync(path.join(FX, "data", "predlog.json"), "utf8")); const res = [[2, 0], [1, 0], [3, 0], [0, 1], [2, 1]]; res.forEach(([h, a], i) => { Object.assign(pl.preds[i], { hg: h, ag: a, result: h + ":" + a }); });
+  const ctx = await newCtx({ auto: true, predlog: pl }); const p = await open(ctx, AU, "#/experte/zeugnis"); await p.waitForSelector("table.t"); await p.waitForFunction(() => /Zeugnis: Tagesscheine/.test(document.body.innerText) && !/Protokoll wird geladen/.test(document.body.innerText));
+  const sec = await p.locator("section:has(h2:has-text('Zeugnis: Tagesscheine'))").first().innerText();
+  const row = (lab) => sec.split("\n").find((l) => l.startsWith(lab)) || "";
+  assert(/^Quote 2,0–2,2\s+1\s+100 %/.test(row("Quote 2,0–2,2")), "q2: beide Beine getroffen → 1 von 1: " + row("Quote 2,0–2,2"));
+  assert(/^Quote ≈ 4\s+1\s+0 %.*−100,0 %/.test(row("Quote ≈ 4")), "q4: ein Bein verloren → ROI −100 %: " + row("Quote ≈ 4")); assert(/offen/.test(row("Quote 5–8")), "q58 hat ein offenes Bein: " + row("Quote 5–8"));
+  const q2roi = row("Quote 2,0–2,2").match(/([−+]?\d+,\d) %$/); assert(q2roi && Math.abs(Number(q2roi[1].replace("−", "-").replace(",", ".")) - (1.4 * 1.43 - 1) * 100) < 0.2, "ROI q2 = 1,4 × 1,43 − 1 = 100,2 %: " + row("Quote 2,0–2,2"));
+  assert(/Backtest der Schein-Methode/.test(sec), "Backtest-Tabelle"); eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
 
 ({ srv, url: BASE } = await serve(0));

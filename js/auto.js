@@ -15,7 +15,8 @@ export function matchesFromFd(text, div) {
     out.push({ day, ts: day + " " + (r.Time || "12:00").slice(0, 5), comp: div, h: div + "|" + r.HomeTeam, a: div + "|" + r.AwayTeam, hg: +r.FTHG, ag: +r.FTAG, src: "football-data" });
   } return out;
 }
-export function berlinParts(date) { const f = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); return f.format(date).replace(",", ""); }
+let BPF = null; // Formatter einmal anlegen (Erzeugung ist teuer)
+export function berlinParts(date) { const f = BPF || (BPF = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })); return f.format(date).replace(",", ""); }
 /** Berlin-Zeitstempel -> UTC-Date (Sommer-/Winterzeit korrekt). */
 export function berlinToUtc(ts) { const guess = new Date(ts.replace(" ", "T") + ":00Z"); for (const off of [1, 2]) { const d = new Date(guess.getTime() - off * 3600e3); if (berlinParts(d) === ts) return d; } return new Date(guess.getTime() - 3600e3); }
 export function matchesFromOpenLiga(json, comp, keyOf) {

@@ -72,6 +72,13 @@ for (const c of cands) { const ex = byKey.get(c.key); const rec = C.autoLogUpdat
   const X = E.analyzeAll(rows, { today: TODAY, notStarted: (g) => A.berlinToUtc(g.ts).getTime() > NOW.getTime(), keyOf: (g) => (g.sp === "fb" ? C.fbKey(g) : C.nflKey(g)), nm, qbOf: (g) => { const a = autoFx[C.nflKey(g)]; return g.sp === "nfl" && a && a.qb ? a.qb : null; }, nOf: (g) => (g.sp === "fb" ? Math.min(model.fbTeam(g.h).g || 0, model.fbTeam(g.a).g || 0) : null) });
   const safe = E.safePicks(X.all, { pMax: 1 / E.EXPERT.logMinOdds }), val = E.valuePicks(X.all); let nx = 0;
   for (const [key, tips] of X.byKey) { const rec = byKey.get(key); if (!rec) continue; const lt = E.logTips(tips, safe, val); if (!lt.length) { delete rec.ex; continue; } rec.ex = { at: NOW.toISOString(), v: 1, tips: lt }; nx++; }
+  /* ---------- 1c) Tagesscheine: je Tag (heute und die nächsten zwei) vier Scheine aus allen bewerteten Spielen, protokolliert bis zum ersten Anstoß ---------- */
+  { const metaOf = (key) => { const r = X.rowOf.get(key); if (!r) return null; const g = r.g; const n = nm(g); return { ts: g.ts, day: LV.gameDay(g.ts), title: g.sp === "nfl" ? n.a + " @ " + n.h : n.h + " – " + n.a, comp: g.comp || "" }; };
+    const built = []; for (let i = 0; i < 3; i++) { const day = LV.addDays(TODAY, i); const d = E.buildDaySlips(X.all, { day, meta: metaOf }); built.push({ day, slips: d.slips, nGames: d.nGames }); }
+    const prevSlips = rj(DATA + "/slips.json", {}).slips || [];
+    const slips = E.mergeSlipLog(prevSlips, built, { now: NOW.toISOString(), keepFrom: LV.addDays(TODAY, -120), isStarted: (ts) => A.berlinToUtc(ts).getTime() <= NOW.getTime() });
+    wj(DATA + "/slips.json", { generatedAt: NOW.toISOString(), note: "Automatisches Schein-Protokoll: je Tag und Quotenband ein Schein, bis zum Anstoß des ersten Spiels fortgeschrieben, danach eingefroren. Abrechnung in der App aus data/predlog.json.", bands: E.SLIP_BANDS.map(({ id, lo, hi, maxLegs }) => ({ id, lo, hi, maxLegs })), slips });
+    log(`Tagesscheine: ${built.map((d) => d.day + " " + d.nGames + " Spiele, " + d.slips.filter((x) => x.slip).map((x) => x.band.id + " @" + x.slip.o.toFixed(2) + " (" + x.slip.legs.length + " Beine, p " + (x.slip.p * 100).toFixed(1) + " %)").join(", ")).join(" | ")}; ${slips.length} im Protokoll`); }
   const nBand = (m) => [...byKey.values()].reduce((n, p) => n + ((p.ex && p.ex.tips || []).filter((t) => t.m === m).length), 0);
   log(`Tippexperte: ${X.byKey.size} Spiele bewertet, ${nx} mit protokollierten Tipps (${safe.filter((t) => t.rating.k === "solide").length} solide, Mittel ${nBand("mid")}, Hoch ${nBand("high")}, Lotto ${nBand("lotto")})`); }
 preds = [...byKey.values()];

@@ -17,6 +17,21 @@
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="css/app.css">
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/model.js">
+<link rel="modulepreload" href="js/live.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/calc.js">
+<link rel="modulepreload" href="js/tools.js">
+<link rel="modulepreload" href="js/auto.js">
+<link rel="modulepreload" href="js/nflcmp.js">
+<link rel="modulepreload" href="js/fbcmp.js">
+<link rel="modulepreload" href="js/extra.js">
+<link rel="modulepreload" href="js/plus.js">
+<link rel="modulepreload" href="js/expert.js">
+<link rel="modulepreload" href="js/expertui.js">
+<script>/* Tempo: Datenabrufe starten, bevor die Skripte geladen sind (app.js übernimmt die Antworten). Erst Snapshot und Auto-Daten, dann der Rest, damit die ersten Bytes nicht um Bandbreite konkurrieren. */(function(){var p=window.__pre={};function g(f){return fetch("data/"+f+".json",{cache:"no-cache"}).then(function(r){return r.ok?r.json().then(function(j){return{j:j,stamp:r.headers.get("etag")||r.headers.get("last-modified")||null}}):null}).catch(function(){return null})}
+p.snapshot=g("snapshot");p.auto=g("auto");var first=Promise.all([p.snapshot,p.auto]);["results","learn","predlog","expert_bt","fb_team"].forEach(function(f){p[f]=first.then(function(){return g(f)})})})();</script>
 </head>
 <body>
 <div id="app" class="app" aria-live="polite"><div class="boot">Analysetool wird geladen …</div></div>

@@ -79,18 +79,32 @@ export function bandPicks(all, o = {}) {
 /** Markt-ID → Abrechnung auf das Endergebnis (Heim hg, Gast ag). 1 = gewonnen, 0 = verloren, 0.5 = halb (Linie genau getroffen bei Teilpunkten), null = Einsatz zurück.
  *  IDs: 1x2:0|1|2 · dc:1X|X2|12 · ml:h|a · ah:h|a:Linie · ou:Linie:o|u · tt:h|a:Linie:o|u · btts:y|n */
 export function settle(id, hg, ag) {
-  const p = String(id).split(":"); const d = hg - ag, t = hg + ag;
-  const cmp = (v) => (Math.abs(v) < 1e-9 ? null : v > 0 ? 1 : 0);
+  let f = SETTLERS.get(id); if (!f) { f = compileSettle(id); SETTLERS.set(id, f); }
+  return f(hg, ag);
+}
+/* Markt-ID einmal zerlegen und als Funktion merken (Tempo: die Bewertung ruft settle tausendfach je Spiel auf, vorher mit String.split je Aufruf). Ergebnis identisch. */
+const SETTLERS = new Map();
+function compileSettle(id) {
+  const p = String(id).split(":"); const cmp = (v) => (Math.abs(v) < 1e-9 ? null : v > 0 ? 1 : 0); let f, k = null; // k: wovon das Ergebnis abhängt: d = Tordifferenz, t = Torsumme, h/a = Tore eines Teams
   switch (p[0]) {
-    case "1x2": return (+p[1] === 0 ? d > 0 : +p[1] === 1 ? d === 0 : d < 0) ? 1 : 0;
-    case "dc": return (p[1] === "1X" ? d >= 0 : p[1] === "X2" ? d <= 0 : d !== 0) ? 1 : 0;
-    case "ml": return d === 0 ? null : (p[1] === "h" ? d > 0 : d < 0) ? 1 : 0;
-    case "ah": return cmp((p[1] === "h" ? d : -d) + +p[2]);
-    case "ou": { const r = cmp(t - +p[1]); return r === null ? null : p[2] === "o" ? r : 1 - r; }
-    case "tt": { const s = p[1] === "h" ? hg : ag; const r = cmp(s - +p[2]); return r === null ? null : p[3] === "o" ? r : 1 - r; }
-    case "btts": return ((hg > 0 && ag > 0) === (p[1] === "y")) ? 1 : 0;
+    case "1x2": { const n = +p[1]; k = "d"; f = n === 0 ? (hg, ag) => (hg - ag > 0 ? 1 : 0) : n === 1 ? (hg, ag) => (hg - ag === 0 ? 1 : 0) : (hg, ag) => (hg - ag < 0 ? 1 : 0); break; }
+    case "dc": { const n = p[1]; k = "d"; f = n === "1X" ? (hg, ag) => (hg - ag >= 0 ? 1 : 0) : n === "X2" ? (hg, ag) => (hg - ag <= 0 ? 1 : 0) : (hg, ag) => (hg - ag !== 0 ? 1 : 0); break; }
+    case "ml": { const h = p[1] === "h"; k = "d"; f = (hg, ag) => { const d = hg - ag; return d === 0 ? null : (h ? d > 0 : d < 0) ? 1 : 0; }; break; }
+    case "ah": { const h = p[1] === "h", L = +p[2]; k = "d"; f = (hg, ag) => { const d = hg - ag; return cmp((h ? d : -d) + L); }; break; }
+    case "ou": { const L = +p[1], o = p[2] === "o"; k = "t"; f = (hg, ag) => { const r = cmp(hg + ag - L); return r === null ? null : o ? r : 1 - r; }; break; }
+    case "tt": { const h = p[1] === "h", L = +p[2], o = p[3] === "o"; k = h ? "h" : "a"; f = (hg, ag) => { const r = cmp((h ? hg : ag) - L); return r === null ? null : o ? r : 1 - r; }; break; }
+    case "btts": { const y = p[1] === "y"; f = (hg, ag) => (((hg > 0 && ag > 0) === y) ? 1 : 0); break; }
+    default: f = () => null;
   }
-  return null;
+  f.kind = k; return f;
+}
+/** Zellen (Tore Heim, Tore Gast, Wahrscheinlichkeit) einmal je Spiel nach Tordifferenz, Torsumme und Teamtoren zusammenfassen: ein Markt wird dann über wenige Werte statt über alle Zellen summiert. */
+const AGG = new WeakMap();
+function aggOf(cells) {
+  let g = AGG.get(cells); if (g) return g;
+  const mk = () => new Map(); const d = mk(), t = mk(), h = mk(), a = mk(); const add = (m, k, p) => m.set(k, (m.get(k) || 0) + p);
+  for (let i = 0; i < cells.length; i++) { const c = cells[i]; add(d, c[0] - c[1], c[2]); add(t, c[0] + c[1], c[2]); add(h, c[0], c[2]); add(a, c[1], c[2]); }
+  const arr = (m) => [...m.entries()]; g = { d: arr(d), t: arr(t), h: arr(h), a: arr(a) }; AGG.set(cells, g); return g;
 }
 const fmtL = (x) => M.D(Math.abs(x), 1).replace(/,0$/, "");
 const sgn = (x) => (x > 0 ? "+" : x < 0 ? "−" : "±") + fmtL(x);
@@ -129,6 +143,12 @@ export function distNfl(m, t, sdM = EXPERT.nfl.sdM, sdT = EXPERT.nfl.sdT) {
 /** Wahrscheinlichkeit, dass ALLE Beine gewinnen (Einsatz-zurück-Ausgänge herausgerechnet, halbe Ausgänge zur Hälfte). */
 export function probAll(cells, ids) {
   let w = 0, l = 0;
+  if (ids.length === 1) { // Schnellpfad für ein einzelnes Bein (Normalfall): dieselbe Rechnung, über zusammengefasste Werte
+    let f = SETTLERS.get(ids[0]); if (!f) { f = compileSettle(ids[0]); SETTLERS.set(ids[0], f); }
+    if (f.kind) { const ag = aggOf(cells)[f.kind]; for (let i = 0; i < ag.length; i++) { const v = ag[i][0], pr = ag[i][1]; const s = f.kind === "a" ? f(0, v) : f(v, 0); if (s === null) continue; w += pr * s; l += pr * (1 - s); } }
+    else for (let i = 0; i < cells.length; i++) { const c = cells[i]; const s = f(c[0], c[1]); if (s === null) continue; w += c[2] * s; l += c[2] * (1 - s); }
+    return w + l > 0 ? w / (w + l) : 0;
+  }
   for (const [h, a, p] of cells) { let v = 1, voidAll = true; for (const id of ids) { const s = settle(id, h, a); if (s === null) continue; voidAll = false; v *= s; } if (voidAll) continue; w += p * v; l += p * (1 - v); }
   return w + l > 0 ? w / (w + l) : 0;
 }
@@ -400,10 +420,15 @@ export function calibBins(rows, edges = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0001]) {
 /* ============================ Gesamtsuche ============================ */
 /** Alle Spiele ab heute bewerten. o: {today, keyOf(g), nm(g), qbOf(g), nOf(g)}. Rückgabe {all, byKey, cells, rowOf} */
 export function analyzeAll(rows, o) {
-  const all = [], byKey = new Map(), cells = new Map(), rowOf = new Map();
-  for (const r of rows) { if (o.today && r.g.ts.slice(0, 10) < o.today) continue; if (o.notStarted && !o.notStarted(r.g)) continue; const key = o.keyOf(r.g); const D = dists(r);
-    const tips = evalGame(r, { key, nm: o.nm(r.g), qb: o.qbOf ? o.qbOf(r.g) : null, n: o.nOf ? o.nOf(r.g) : null }, D); byKey.set(key, tips); cells.set(key, D); rowOf.set(key, r); all.push(...tips); }
+  const all = [], byKey = new Map(), cells = new Map(), rowOf = new Map(); const memo = o.memo || null;
+  for (const r of rows) { if (o.today && r.g.ts.slice(0, 10) < o.today) continue; if (o.notStarted && !o.notStarted(r.g)) continue; const key = o.keyOf(r.g);
+    const m = analyzeOne(r, key, o, memo); byKey.set(key, m.tips); cells.set(key, m.D); rowOf.set(key, r); all.push(...m.tips); }
   return { all, byKey, cells, rowOf };
+}
+/** Ein Spiel bewerten; mit memo (WeakMap je Zeile) wird das Ergebnis gemerkt, damit die Vorberechnung im Leerlauf später nichts doppelt rechnet. */
+export function analyzeOne(r, key, o, memo) {
+  let m = memo && memo.get(r); if (m && m.key === key) return m;
+  const D = dists(r); m = { key, D, tips: evalGame(r, { key, nm: o.nm(r.g), qb: o.qbOf ? o.qbOf(r.g) : null, n: o.nOf ? o.nOf(r.g) : null }, D) }; if (memo) memo.set(r, m); return m;
 }
 /** Puffer eines Beins zur fairen Erwartung (Tore/Punkte): positiv = Erwartung liegt auf der richtigen Seite der Linie. null, wenn nicht sinnvoll. */
 export function buffer(r, id) {
@@ -462,4 +487,110 @@ export function verdict(ev, legs) {
   let t = "y", head = "Riskant";
   if (bad.length || ev.P < 0.2) { t = "r"; head = "Finger weg"; } else if (ev.odds && ev.evLo > 0) { t = "g"; head = "Rechnerisch fair bis günstig (unbelegt)"; } else if (ev.P >= 0.5 && !legs.some((l) => l.rating && l.rating.k !== "solide")) { t = "g"; head = "Solide Beine, aber kein Vorteil gegenüber dem Buchmacher"; }
   return { t, head, lines: L };
+}
+
+/* ============================ Tagesscheine ============================ */
+/** Vier Zielbänder für Tagesscheine (Gesamtquote, inkl. Grenzen). maxLegs begrenzt die Beinzahl: lieber wenige starke Beine als viele schwache. */
+export const SLIP_BANDS = [
+  { id: "q2", l: "Quote 2,0–2,2", lo: 2.0, hi: 2.2, maxLegs: 3 },
+  { id: "q4", l: "Quote ≈ 4", lo: 3.6, hi: 4.5, maxLegs: 4 },
+  { id: "q58", l: "Quote 5–8", lo: 5, hi: 8, maxLegs: 6 },
+  { id: "q10", l: "Quote ≈ 10", lo: 9, hi: 12, maxLegs: 8 },
+];
+export const SLIP_BAND_OF = Object.fromEntries(SLIP_BANDS.map((b) => [b.id, b]));
+export const SLIP = { minLegs: 2, minLegOdds: 1.15, step: 0.002, maxPerGame: 14, maxGap: 0.10, trust: 0.5 };
+const halfLine = (x) => { const v = Math.abs(+x) * 2; return Math.abs(v - Math.round(v)) < 1e-9 && Math.round(v) % 2 === 1; };
+/** Märkte ohne „Einsatz zurück“-Fall: Sieger, Doppelte Chance, beide treffen, sowie Linien auf .5. Ganze und Viertellinien fallen weg, weil Modellchance und Quote dort nicht direkt vergleichbar sind (Push, halbe Gewinne). */
+export function cleanMarket(id) { const p = String(id).split(":"); switch (p[0]) { case "1x2": case "dc": case "btts": case "ml": return true; case "ou": return halfLine(p[1]); case "ah": return halfLine(p[2]); case "tt": return halfLine(p[2]); default: return false; } }
+/** Methode in einem Satz (für die Anzeige). */
+export const SLIP_METHOD = "Je Spiel höchstens ein Bein (damit die Beine unabhängig sind); aus allen Spielen des Tages die Kombination im Quotenband mit der höchsten Trefferchance, nur mit echten Quoten.";
+export const SLIP_DETAIL = "Je Spiel höchstens ein Bein, damit die Beine voneinander unabhängig sind. Aus allen bewerteten Spielen des Tages wählt der Experte die Kombination, deren Gesamtquote im Band liegt und deren Modell-Trefferchance am höchsten ist (bei gleicher Quote ist das auch der höchste Erwartungswert). Bei der Auswahl zählt die Chance eines Beins als Marktchance plus die Hälfte des Abstands zum Modell (halbes Vertrauen ins Modell: so war der Backtest am treffsichersten). Nur echte Buchmacherquoten mit Marktvergleich, keine Ecken, Karten oder Halbzeitwetten, keine ganzen oder Viertellinien, keine harten Warnungen; als Schutz vor Modellfehlern darf die Modellchance eines Beins die Marktchance um höchstens 10 Prozentpunkte übersteigen.";
+const priceSrc = (t) => (t.best > 1 ? t.bestSrc : "") || t.oddsSrc || "";
+/** Kandidaten-Beine je Spiel (nur die Pareto-Beine: kein anderes Bein desselben Spiels hat höhere Quote UND höhere Chance). o: {day, meta(key) → {ts, day, title, comp}} */
+export function slipPool(all, o = {}) {
+  const groups = new Map(); for (const t of all || []) { if (!t || !t.key) continue; (groups.get(t.key) || groups.set(t.key, []).get(t.key)).push(t); }
+  const games = [];
+  for (const [key, list] of groups) {
+    const meta = o.meta ? o.meta(key) : null; if (o.meta && !meta) continue; if (o.day && (!meta || meta.day !== o.day)) continue;
+    const priceById = {}; for (const t of list) { const pr = priceOf(t); if (pr) priceById[t.id] = pr; }
+    let legs = [];
+    for (const t of list) {
+      if (skipBand(t) || !cleanMarket(t.id)) continue; const pr = priceOf(t); if (!pr || pr < SLIP.minLegOdds || !(t.p > 0)) continue;
+      const ip = impliedOf(t.id, priceById); if (!(ip > 0) || t.p - ip > SLIP.maxGap) continue; const tr = o.trust === undefined ? SLIP.trust : o.trust, pe = tr === 1 ? t.p : ip + tr * (t.p - ip); // pe: für die Auswahl; tr < 1 vertraut dem Modell weniger als dem Markt (nur Backtest-Vergleich)
+      legs.push({ key, id: t.id, p: t.p, o: pr, src: priceSrc(t), ip, soft: t.warn && t.warn.soft ? t.warn.soft.length : 0, label: t.label, fam: t.fam, sp: t.sp, ts: meta ? meta.ts : "", title: meta ? meta.title : "", comp: meta ? meta.comp : "", lp: Math.log(pe), lo: Math.log(pr) });
+    }
+    legs.sort((a, b) => (b.o - a.o) || (b.p - a.p)); let mp = -1; legs = legs.filter((l) => { if (l.p > mp + 1e-12) { mp = l.p; return true; } return false; }).slice(0, SLIP.maxPerGame);
+    if (legs.length) games.push({ key, meta, legs });
+  }
+  return games;
+}
+/** Beste Kombination für ein Band: Dynamische Programmierung über die Spiele (ein Bein oder keines je Spiel), Gesamtquote in Log-Schritten, maximiert die Gesamtchance (Summe der Log-Chancen). Gibt null zurück, wenn keine Kombination mit mindestens zwei Beinen ins Band fällt. */
+export function buildSlip(games, band) {
+  const W = SLIP.step, LH = Math.log(band.hi), LL = Math.log(band.lo), K = band.maxLegs, B = Math.ceil(LH / W) + 2;
+  let tab = Array.from({ length: K + 1 }, () => new Array(B).fill(null)); tab[0][0] = { lp: 0, lt: 0, leg: null, prev: null };
+  for (const g of games) {
+    const nt = tab.map((r) => r.slice());
+    for (let k = 0; k < K; k++) { const row = tab[k], out = nt[k + 1];
+      for (let b = 0; b < B; b++) { const s = row[b]; if (!s) continue;
+        for (const l of g.legs) { const lt = s.lt + l.lo; if (lt > LH + 1e-12) continue; const nb = Math.round(lt / W); const lp = s.lp + l.lp; const cur = out[nb]; if (!cur || lp > cur.lp + 1e-12) out[nb] = { lp, lt, leg: l, prev: s }; } } }
+    tab = nt;
+  }
+  let best = null, bk = 0;
+  for (let k = SLIP.minLegs; k <= K; k++) for (let b = 0; b < B; b++) { const s = tab[k][b]; if (!s || s.lt < LL - 1e-12) continue; if (!best || s.lp > best.lp + 1e-9 || (Math.abs(s.lp - best.lp) <= 1e-9 && k < bk)) { best = s; bk = k; } }
+  if (!best) return null;
+  const legs = []; for (let s = best; s && s.leg; s = s.prev) legs.push(s.leg); legs.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.key < b.key ? -1 : 1));
+  const o = legs.reduce((a, l) => a * l.o, 1), p = legs.reduce((a, l) => a * l.p, 1), ip = legs.every((l) => l.ip > 0) ? legs.reduce((a, l) => a * l.ip, 1) : null; const soft = legs.reduce((a, l) => a + (l.soft || 0), 0);
+  const r = ip === null ? { k: "riskant", l: "unter Markt", t: "y" } : p + 1e-12 >= ip && !soft ? { k: "solide", l: "im Markt", t: "g" } : { k: "riskant", l: "unter Markt", t: "y" };
+  return { band: band.id, legs: legs.map(({ lp, lo, ...l }) => l), o, p, ip, edge: p * o - 1, r, soft };
+}
+/** Alle vier Tagesscheine eines Tages. all: bewertete Beine (analyzeAll().all); o: {day, meta(key)}. Rückgabe {day, nGames, nLegs, slips: [{band, slip|null, why}]} */
+export function buildDaySlips(all, o = {}) {
+  const games = slipPool(all, o); const nLegs = games.reduce((a, g) => a + g.legs.length, 0);
+  const maxO = games.reduce((a, g) => a * Math.max(...g.legs.map((l) => l.o)), 1);
+  const slips = SLIP_BANDS.map((band) => {
+    if (games.length < SLIP.minLegs) return { band, slip: null, why: games.length ? "Nur ein Spiel mit echten Quoten an diesem Tag – für einen Schein braucht es mindestens zwei." : "Keine Spiele mit echten Buchmacherquoten an diesem Tag." };
+    const slip = buildSlip(games, band); if (slip) return { band, slip, why: "" };
+    return { band, slip: null, why: maxO < band.lo ? `Selbst mit allen ${games.length} Spielen ist die Quote zu niedrig (höchstens ${maxO.toFixed(2).replace(".", ",")}).` : `Keine Kombination aus ${games.length} Spielen trifft die Quote ${String(band.lo).replace(".", ",")}–${String(band.hi).replace(".", ",")} – lieber kein Schein als ein erzwungener.` };
+  });
+  return { day: o.day || null, nGames: games.length, nLegs, slips };
+}
+/* ---- Protokoll und Abrechnung der Tagesscheine ---- */
+/** Kompakter Protokolleintrag eines Scheins (für data/slips.json). */
+export function slipRecord(day, slip, nowIso) {
+  return { id: day + "|" + slip.band, day, band: slip.band, at: nowIso, o: r4(slip.o), p: r4(slip.p), ip: slip.ip === null ? null : r4(slip.ip), r: slip.r.k,
+    legs: slip.legs.map((l) => ({ k: l.key, sp: l.sp, ts: l.ts, t: l.title, lb: l.label, id: l.id, p: r4(l.p), o: l.o, bk: l.src || "", ip: l.ip > 0 ? r4(l.ip) : null })) };
+}
+/** Protokoll fortschreiben: je Tag und Band ein Schein; gilt als eingefroren, sobald sein erstes Spiel begonnen hat (isStarted(ts)). Nur Tage in builtDays werden neu gesetzt, ältere als keepFrom fliegen raus. built: [{day, slips:[{band, slip|null}]}] */
+export function mergeSlipLog(prev, built, o = {}) {
+  const by = new Map((prev || []).map((s) => [s.id, s])); const started = (s) => s.legs.some((l) => o.isStarted(l.ts));
+  for (const d of built) for (const { band, slip } of d.slips) { const id = d.day + "|" + band.id; const ex = by.get(id); if (ex && started(ex)) continue;
+    if (slip) by.set(id, slipRecord(d.day, slip, o.now)); else by.delete(id); }
+  return [...by.values()].filter((s) => !o.keepFrom || s.day >= o.keepFrom).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.band < b.band ? -1 : 1));
+}
+/** Ergebnis eines Beins aus dem Prognose-Log: {st: "open"|"done", y: 1|0|0.5|null}; Verlängerung im Fußball: nur 1X2/DC zählen (90 Min. = Remis), sonst Einsatz zurück. */
+export function legOutcome(pred, id) {
+  if (!pred || pred.hg === undefined || pred.hg === null) return { st: "open", y: null };
+  if (pred.et && pred.sp === "fb") { const f = String(id).split(":")[0]; return { st: "done", y: f === "1x2" || f === "dc" ? settle(id, 0, 0) : null }; }
+  return { st: "done", y: settle(id, pred.hg, pred.ag) };
+}
+/** Schein abrechnen: ein verlorenes Bein = verloren; sonst offen, solange ein Bein offen ist; sonst gewonnen (Rückzahlung = Produkt der Beinfaktoren, ein Bein mit Einsatz zurück zählt als Quote 1,0, ein halber Treffer als (Quote+1)/2). Alle Beine zurück = ungültig. */
+export function settleSlip(rec, predByKey) {
+  let open = 0, lost = 0, ret = 1, won = 0; const legs = [];
+  for (const l of rec.legs) { const oc = legOutcome(predByKey.get(l.k), l.id); legs.push({ ...l, st: oc.st, y: oc.y });
+    if (oc.st === "open") { open++; continue; } if (oc.y === 0) { lost++; continue; } if (oc.y === null) continue; won++; ret *= oc.y === 0.5 ? (l.o + 1) / 2 : l.o; }
+  if (lost) return { st: "lose", ret: 0, pnl: -1, legs };
+  if (open) return { st: "open", ret: null, pnl: null, legs };
+  if (!won) return { st: "void", ret: 1, pnl: 0, legs };
+  return { st: "win", ret, pnl: ret - 1, legs };
+}
+/** Zeugnis der Tagesscheine je Band: n abgerechnet, Trefferquote (alle Beine getroffen), erwartete Chance, ROI bei 1 Einheit je Schein, offen. */
+export function slipReport(slips, preds) {
+  const byKey = new Map(); for (const p of preds || []) byKey.set(p.key || p.id, p);
+  const rows = (slips || []).map((s) => ({ ...s, res: settleSlip(s, byKey) })); const out = { rows, byBand: {}, all: null };
+  const agg = (rs) => { const d = rs.filter((r) => r.res.st === "win" || r.res.st === "lose"); const n = d.length; const open = rs.filter((r) => r.res.st === "open").length; const voided = rs.filter((r) => r.res.st === "void").length;
+    if (!n) return { n: 0, open, voided, nAll: rs.length };
+    const hit = d.filter((r) => r.res.st === "win").length / n; const pm = d.reduce((a, r) => a + r.p, 0) / n; const ipm = d.every((r) => r.ip > 0) ? d.reduce((a, r) => a + r.ip, 0) / n : null; const pnl = d.reduce((a, r) => a + r.res.pnl, 0);
+    return { n, open, voided, nAll: rs.length, hit, pm, ipm, roi: pnl / n, pnl, avgO: d.reduce((a, r) => a + r.o, 0) / n }; };
+  for (const b of SLIP_BANDS) out.byBand[b.id] = agg(rows.filter((r) => r.band === b.id)); out.all = agg(rows);
+  rows.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.band < b.band ? -1 : 1)); return out;
 }

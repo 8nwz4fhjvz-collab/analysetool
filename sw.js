@@ -1,6 +1,6 @@
 // Service Worker: App-Shell offline (Cache-First mit Versionsschlüssel), Daten (data/*.json) Network-First mit Cache-Fallback.
 // Fremde Hosts (ESPN, OpenLigaDB, nflverse, Open-Meteo) werden nicht angefasst: die App behandelt Fehler selbst.
-const VERSION = "v1.7.5";
+const VERSION = "v1.8.0";
 const SHELL = `analysetool-shell-${VERSION}`, DATA = `analysetool-data-${VERSION}`;
 const FILES = ["./", "index.html", "css/app.css", "js/app.js", "js/model.js", "js/live.js", "js/store.js", "js/calc.js", "js/tools.js", "js/auto.js", "js/nflcmp.js", "js/fbcmp.js", "js/extra.js", "js/plus.js", "js/expert.js", "js/expertui.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png", "icons/favicon-32.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => caches.open(DATA)).then((c) => c.add("data/snapshot.json")).then(() => self.skipWaiting())); });

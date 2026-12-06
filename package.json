@@ -1,6 +1,6 @@
 {
   "name": "analysetool-app",
-  "version": "1.7.5",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
   "description": "Analysetool Fußball & American Football als installierbare iPhone-Web-App (PWA)",

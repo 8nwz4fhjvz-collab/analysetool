@@ -7,7 +7,8 @@ export const ST = { AL: "Alabama", AZ: "Arizona", AR: "Arkansas", CA: "Californi
 const grp = (s) => (s.startsWith("uefa") ? "OU" : s.startsWith("eng") ? "AE" : s.startsWith("esp") ? "AS" : s.startsWith("ita") ? "AI" : "AF");
 
 /* ---------- Zeit ---------- */
-function parts(date, tz) { const o = {}; for (const p of new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(date)) o[p.type] = p.value; return o; }
+const DTF = new Map(); // Intl.DateTimeFormat ist teuer in der Erzeugung: je Zeitzone einmal anlegen
+function parts(date, tz) { let f = DTF.get(tz); if (!f) { f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }); DTF.set(tz, f); } const o = {}; for (const p of f.formatToParts(date)) o[p.type] = p.value; return o; }
 export function tzOffsetMs(date, tz) { const p = parts(date, tz); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(date.getTime() / 1000) * 1000; }
 /** Ortszeit (YYYY-MM-DD, HH:MM) in tz -> Date (Instant) */
 export function zonedToInstant(day, time, tz) { const [y, m, d] = day.split("-").map(Number); const [hh, mm] = time.split(":").map(Number); const guess = Date.UTC(y, m - 1, d, hh, mm); let t = guess - tzOffsetMs(new Date(guess), tz); t = guess - tzOffsetMs(new Date(t), tz); return new Date(t); }
@@ -21,8 +22,13 @@ export function dayName(iso) { return WD[new Date(iso + "T12:00:00Z").getUTCDay(
 export function dayLabel(iso, today) { if (iso === today) return "Heute"; if (iso === addDays(today, 1)) return "Morgen"; return dayName(iso); }
 /** Berliner Kalendertag der Anstoßzeit. Snapshot-Zeiten („YYYY-MM-DD HH:MM“) sind bereits Berlin-Ortszeit;
  *  ISO-Zeiten mit Z/Offset und Date-Objekte werden nach Europe/Berlin umgerechnet. NFL nach Mitternacht zählt zum neuen Berliner Tag. */
+const GD = new Map(); // Anstoßzeit-Text -> Berliner Tag (wird je Ansicht tausendfach gefragt)
 export function gameDay(ts) {
   if (ts instanceof Date) return berlinToday(ts);
+  if (typeof ts === "string") { let v = GD.get(ts); if (v === undefined) { v = gameDay0(ts); if (GD.size > 5000) GD.clear(); GD.set(ts, v); } return v; }
+  return gameDay0(ts);
+}
+function gameDay0(ts) {
   const s = String(ts || "").trim(); if (!s) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
   const naive = s.match(/^(\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}/); const tail = s.slice(10).replace(/^\.\d+/, "");

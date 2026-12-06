@@ -11,10 +11,24 @@ const roi = (bets) => { const n = bets.length; if (!n) return { n: 0 }; const v 
 const tier = (rs) => { const n = rs.length; if (!n) return { n: 0 }; const hit = rs.reduce((a, r) => a + r.y, 0) / n, pm = rs.reduce((a, r) => a + r.p, 0) / n; return { n, hit: +hit.toFixed(4), pm: +pm.toFixed(4), wl: M.wilson(Math.round(hit * n), n).map((x) => +x.toFixed(4)) }; };
 const calErr = (bins) => bins.length ? +(bins.reduce((a, b) => a + b.n * Math.abs(b.hit - b.pm), 0) / bins.reduce((a, b) => a + b.n, 0)).toFixed(4) : null;
 const binsR = (rs) => E.calibBins(rs).map((b) => ({ ...b, pm: +b.pm.toFixed(4), hit: +b.hit.toFixed(4) }));
+/** Tagesscheine im Backtest: je Tag aus allen Spielen (nur Märkte mit historischer Quote: Fußball 1X2 und Über/Unter 2,5; NFL Sieger, Spread, Total) dieselbe Auswahl wie in der App, abgerechnet mit den echten Ergebnissen.
+ *  Varianten: trust 1 = Modellchance wie in der App; 0,5 = halbes Vertrauen ins Modell; 0 = reine Marktchance (Kontrolle ohne Modell). */
+function slipStudy(games, cut) {
+  const byDay = new Map(); for (const G of games) { if (!G.st || !G.st.length) continue; (byDay.get(G.day) || byDay.set(G.day, []).get(G.day)).push(G); }
+  const out = {}; const gOf = new Map(); for (const G of games) gOf.set(G.key, G);
+  for (const trust of [1, 0.5, 0]) { const recs = []; let days = 0;
+    for (const [day, gs] of byDay) { if (gs.length < 2) continue; days++; const tips = gs.flatMap((G) => G.st); const d = E.buildDaySlips(tips, { day: String(day), trust, meta: (key) => ({ ts: String(day), day: String(day), title: key, comp: "" }) });
+      for (const { band, slip } of d.slips) { if (!slip) continue; let win = true, ret = 1; for (const l of slip.legs) { const G = gOf.get(l.key); const y = E.settle(l.id, G.hg, G.ag); if (y === 0) { win = false; break; } if (y !== null) ret *= l.o; }
+        recs.push({ band: band.id, y: win ? 1 : 0, o: slip.o, p: slip.p, ip: slip.ip, n: slip.legs.length, test: day >= cut, pnl: win ? ret - 1 : -1 }); } }
+    const agg = (rs) => { const n = rs.length; if (!n) return { n: 0 }; const hit = rs.reduce((a, r) => a + r.y, 0) / n; const pm = rs.reduce((a, r) => a + r.p, 0) / n; const ips = rs.filter((r) => r.ip > 0); const v = rs.map((r) => r.pnl); const roi = v.reduce((a, x) => a + x, 0) / n; const ci = n >= 30 ? M.boot(v, 600, 4) : null;
+      return { n, hit: +hit.toFixed(4), pm: +pm.toFixed(4), ipm: ips.length ? +(ips.reduce((a, r) => a + r.ip, 0) / ips.length).toFixed(4) : null, roi: +roi.toFixed(4), ci: ci ? ci.map((x) => +x.toFixed(4)) : null, avgO: +(rs.reduce((a, r) => a + r.o, 0) / n).toFixed(3), legs: +(rs.reduce((a, r) => a + r.n, 0) / n).toFixed(2) }; };
+    const o = { days }; for (const b of E.SLIP_BANDS) { const rs = recs.filter((r) => r.band === b.id); o[b.id] = { all: agg(rs), train: agg(rs.filter((r) => !r.test)), test: agg(rs.filter((r) => r.test)) }; } out["trust" + trust] = o; }
+  return out;
+}
 function study(games, label) {
   // games: [{r, y(id) → settle, odds: {id: o}, day}]
   const all = [], safe = [], val = [], safe12 = []; const bandRec = { mid: [], high: [], lotto: [] }; const cut = games[Math.floor(games.length * 0.6)].day;
-  for (const G of games) { const ev = E.evalGame(G.r, { key: G.key }); const res = (id) => E.settle(id, G.hg, G.ag);
+  for (const G of games) { const ev = E.evalGame(G.r, { key: G.key }); const res = (id) => E.settle(id, G.hg, G.ag); G.st = ev.filter((t) => G.odds[t.id] > 1).map((t) => ({ ...t, odds: G.odds[t.id], assumed: false, best: null, bestSrc: null, oddsSrc: "Eröffnungskurs" }));
     for (const t of ev) { if (G.odds[t.id] > 1) { t.odds = G.odds[t.id]; t.assumed = false; } const y = res(t.id); if (y === null) continue; all.push({ p: t.p, pPure: t.pPure, y, lo: t.lo, test: G.day >= cut, k: t.rating.k, o: G.odds[t.id] || null }); }
     const s12 = E.safePicks(ev, { pMax: 1 / E.EXPERT.logMinOdds })[0]; if (s12) { const y = res(s12.id); if (y !== null) safe12.push({ p: s12.p, lo: s12.lo, y, test: G.day >= cut }); }
     const s = E.safePicks(ev)[0]; if (s) { const y = res(s.id); if (y !== null) safe.push({ p: s.p, lo: s.lo, y, o: G.odds[s.id] || null, test: G.day >= cut, fam: s.fam }); }
@@ -27,7 +41,7 @@ function study(games, label) {
   const edges = {}; for (const e of [0, 0.02, 0.03, 0.05, 0.08]) edges[e] = { train: roi(val.filter((b) => !b.test && b.edge >= e)), test: roi(val.filter((b) => b.test && b.edge >= e)), loTrain: roi(val.filter((b) => !b.test && b.edgeLo >= e)), loTest: roi(val.filter((b) => b.test && b.edgeLo >= e)) };
   const bands = {}; for (const id of ["mid", "high", "lotto"]) { const rs = bandRec[id]; const tes = rs.filter((r) => r.test), trn = rs.filter((r) => !r.test);
     bands[id] = { all: tier(rs), train: tier(trn), test: tier(tes), withOdds: roi(rs.filter((r) => r.o > 1)), trainOdds: roi(trn.filter((r) => r.o > 1)), testOdds: roi(tes.filter((r) => r.o > 1)) }; }
-  const res = { games: games.length, legs: all.length, split: cut, ampel: amp, loBands, calib: { mix: bMix, pure: bPure, errMix: calErr(bMix), errPure: calErr(bPure) }, safe: { all: tier(safe), tiers, withOdds: roi(safe.filter((r) => r.o)) }, safe12: { all: tier(safe12), solide: { train: tier(safe12.filter((r) => !r.test && r.lo >= E.EXPERT.safeMin)), test: tier(safe12.filter((r) => r.test && r.lo >= E.EXPERT.safeMin)) } }, value: edges, bands };
+  const res = { slips: slipStudy(games, cut), games: games.length, legs: all.length, split: cut, ampel: amp, loBands, calib: { mix: bMix, pure: bPure, errMix: calErr(bMix), errPure: calErr(bPure) }, safe: { all: tier(safe), tiers, withOdds: roi(safe.filter((r) => r.o)) }, safe12: { all: tier(safe12), solide: { train: tier(safe12.filter((r) => !r.test && r.lo >= E.EXPERT.safeMin)), test: tier(safe12.filter((r) => r.test && r.lo >= E.EXPERT.safeMin)) } }, value: edges, bands };
   console.log(`\n== ${label}: ${games.length} Spiele, ${all.length} Beine; Kalibrierfehler (p ≥ 50 %) Mix ${res.calib.errMix} / reines Modell ${res.calib.errPure}`);
   for (const b of bMix) console.log(`  ${Math.round(b.lo * 100)}–${Math.round(b.hi * 100)} %: n ${b.n}, vorhergesagt ${(b.pm * 100).toFixed(1)} %, Treffer ${(b.hit * 100).toFixed(1)} %`);
   console.log(`  Sichere Tipps (1 je Spiel): n ${res.safe.all.n}, vorhergesagt ${(res.safe.all.pm * 100).toFixed(1)} %, Treffer ${(res.safe.all.hit * 100).toFixed(1)} %; mit Quote: ROI ${res.safe.withOdds.n ? (res.safe.withOdds.roi * 100).toFixed(1) + " % (n " + res.safe.withOdds.n + ")" : "–"}`);
@@ -37,6 +51,7 @@ function study(games, label) {
   for (const [k, v] of Object.entries(tiers)) console.log(`  untere Bandgrenze ≥ ${k}: Training n ${v.train.n} Treffer ${(v.train.hit * 100).toFixed(1)} % (vorh. ${(v.train.pm * 100).toFixed(1)}), Test n ${v.test.n} Treffer ${(v.test.hit * 100).toFixed(1)} % (vorh. ${(v.test.pm * 100).toFixed(1)})`);
   for (const id of ["mid", "high", "lotto"]) { const b = bands[id], L = E.BAND_OF[id]; const t = b.testOdds.n ? b.testOdds : b.test; console.log(`  Band ${L.l} (${L.hint}): Test n ${b.test.n}, Treffer ${b.test.n ? (b.test.hit * 100).toFixed(1) : "–"} % (vorh. ${b.test.n ? (b.test.pm * 100).toFixed(1) : "–"}), ROI Test ${b.testOdds.n ? (b.testOdds.roi * 100).toFixed(1) + " % n " + b.testOdds.n : "–"} (Training ROI ${b.trainOdds.n ? (b.trainOdds.roi * 100).toFixed(1) + " % n " + b.trainOdds.n : "–"})`); }
   for (const [k, v] of Object.entries(edges)) console.log(`  Edge ≥ ${k * 100} %: Training ROI ${v.train.n ? (v.train.roi * 100).toFixed(1) + " % n " + v.train.n + " CI " + (v.train.ci ? v.train.ci.map((x) => (x * 100).toFixed(1)).join("…") : "–") : "–"} | Test ${v.test.n ? (v.test.roi * 100).toFixed(1) + " % n " + v.test.n + " CI " + (v.test.ci ? v.test.ci.map((x) => (x * 100).toFixed(1)).join("…") : "–") : "–"} | untere Bandgrenze: Test ${v.loTest.n ? (v.loTest.roi * 100).toFixed(1) + " % n " + v.loTest.n : "–"}`);
+  for (const [k, v] of Object.entries(res.slips)) for (const b of E.SLIP_BANDS) { const t = v[b.id].test, a = v[b.id].all; console.log(`  Tagesscheine ${k} ${b.l}: gesamt n ${a.n}, Treffer ${a.n ? (a.hit * 100).toFixed(1) : "–"} % (Modell ${a.n ? (a.pm * 100).toFixed(1) : "–"}, Markt ${a.ipm ? (a.ipm * 100).toFixed(1) : "–"}), ROI ${a.n ? (a.roi * 100).toFixed(1) : "–"} % ${a.ci ? "CI " + a.ci.map((x) => (x * 100).toFixed(0)).join("…") : ""} | Test n ${t.n}, Treffer ${t.n ? (t.hit * 100).toFixed(1) : "–"} %, ROI ${t.n ? (t.roi * 100).toFixed(1) : "–"} %`); }
   return res;
 }
 /* ---------- Fußball ---------- */

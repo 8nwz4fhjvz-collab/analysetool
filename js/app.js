@@ -13,7 +13,7 @@ import { createExpert } from "./expertui.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.7.5";
+const APP_VERSION = "1.8.0";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -24,7 +24,7 @@ const S = {
   open: new Set(), ctx: new Map(), scroll: {}, foldState: {}, lastSub: {},
 };
 const AREAS = [["heute", "Heute"], ["tipps", "Top-Tipps"], ["experte", "Experte"], ["analyse", "Analyse"], ["quoten", "Quoten"], ["mehr", "Mehr"]];
-const SUBS = { experte: [["tipps", "Sicher"], ["spiele", "Je Spiel"], ["value", "Value"], ["schein", "Schein"], ["zeugnis", "Zeugnis"]], analyse: [["spiel", "Spiel"], ["fussball", "Fußball"], ["nfl", "NFL"], ["teams", "Teams"], ["werkzeuge", "Werkzeuge"]], quoten: [["rechner", "Rechner"], ["tracker", "Tracker"], ["log", "Prognose-Log"]], mehr: [["anleitung", "Anleitung"], ["daten", "Daten & Live"], ["methodik", "Methodik"]] };
+const SUBS = { experte: [["tipps", "Sicher"], ["tag", "Tagesscheine"], ["spiele", "Je Spiel"], ["value", "Value"], ["schein", "Schein"], ["zeugnis", "Zeugnis"]], analyse: [["spiel", "Spiel"], ["fussball", "Fußball"], ["nfl", "NFL"], ["teams", "Teams"], ["werkzeuge", "Werkzeuge"]], quoten: [["rechner", "Rechner"], ["tracker", "Tracker"], ["log", "Prognose-Log"]], mehr: [["anleitung", "Anleitung"], ["daten", "Daten & Live"], ["methodik", "Methodik"]] };
 
 /* ============================ Kleine Helfer ============================ */
 function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms); }
@@ -461,7 +461,7 @@ async function importSnapshot(file) {
   const out = $("#snapres"); try {
     const o = JSON.parse(await file.text()); if (!o || o.schema !== 1 || !o.FB_FIX || !o.FB_T || !o.NFL_PRE) throw new Error("Keine gültige snapshot.json");
     if (Date.parse(o.generatedAt) <= Date.parse(S.snap.generatedAt)) { S.ui.snapMsg = "Die Datei (" + o.STAND_T + ") ist nicht neuer als der aktuelle Stand (" + S.snap.STAND_T + ")."; out.textContent = S.ui.snapMsg; return; }
-    S.snap = o; S.snapSrc = "importiert"; await S.store.set("snapshotImport", o); rebuild(); S.ui.snapMsg = "Snapshot " + o.STAND_T + " geladen."; toast("Snapshot " + o.STAND_T + " geladen"); render();
+    S.snap = o; S.snapSrc = "importiert"; S.snapImp = o; await S.store.set("snapshotImport", o); rebuild(); S.ui.snapMsg = "Snapshot " + o.STAND_T + " geladen."; toast("Snapshot " + o.STAND_T + " geladen"); render();
   } catch (e) { S.ui.snapMsg = "Import fehlgeschlagen: " + e.message; out.textContent = S.ui.snapMsg; }
 }
 function download(name, text) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "application/json" })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
@@ -533,25 +533,65 @@ async function onChange(e) {
 }
 
 /* ============================ Start ============================ */
-async function loadSnapshot() {
-  let bundled = null; try { const r = await fetch("data/snapshot.json", { cache: "no-cache" }); if (r.ok) bundled = await r.json(); } catch (e) { /* offline ohne Cache */ }
-  const imp = await S.store.get("snapshotImport", null);
+/* ---------- Datenladen (Tempo): Stand aus dem lokalen Speicher sofort anzeigen, frische Daten parallel holen (stale-while-revalidate) ---------- */
+const DATA_FILES = ["snapshot", "auto", "results", "learn", "predlog", "expert_bt", "fb_team"];
+/** Abruf einer Datendatei; index.html startet alle Abrufe schon beim Laden (window.__pre), damit sie parallel zu den Skripten laufen. Ergebnis {j, stamp} oder null (offline). */
+function netGet(f) {
+  const pre = window.__pre; if (pre && pre[f]) { const p = pre[f]; delete pre[f]; return p; }
+  return fetch("data/" + f + ".json", { cache: "no-cache" }).then((r) => (r.ok ? r.json().then((j) => ({ j, stamp: r.headers.get("etag") || r.headers.get("last-modified") || null })) : null)).catch(() => null);
+}
+const netPs = {}; for (const k of DATA_FILES) netPs[k] = netGet(k); // alle Abrufe laufen sofort los
+const fetchAll = async () => { const rs = await Promise.all(DATA_FILES.map((k) => netPs[k])); const o = {}; DATA_FILES.forEach((k, i) => { o[k] = rs[i]; }); return o; };
+/** Gebündelten Snapshot übernehmen (ein neuerer, importierter gewinnt wie bisher). */
+function applySnap(bundled) {
+  const imp = S.snapImp;
   if (bundled && imp && Date.parse(imp.generatedAt) > Date.parse(bundled.generatedAt)) { S.snap = imp; S.snapSrc = "importiert"; } else if (bundled) { S.snap = bundled; S.snapSrc = "gebündelt"; } else if (imp) { S.snap = imp; S.snapSrc = "importiert"; } else throw new Error("Snapshot nicht ladbar (offline und noch nie geöffnet)");
 }
-/** Auto-Daten der Pipeline (gleiche Herkunft wie die Seite): Faktoren, Ergebnisse, Prognose-Log, Lernstand. Offline: zuletzt gespeicherter Stand. */
-async function loadAuto() {
-  const get = async (f) => { try { const r = await fetch("data/" + f, { cache: "no-cache" }); if (r.ok) return await r.json(); } catch (e) { /* offline */ } return null; };
-  const [auto, results, learn, pl, xbt, fbt] = await Promise.all([get("auto.json"), get("results.json"), get("learn.json"), get("predlog.json"), get("expert_bt.json"), get("fb_team.json")]);
-  let cache = await S.store.get("autoCache", null); const now = { auto: auto || (cache && cache.auto) || null, results: (results && results.results) || (cache && cache.results) || [], learn: learn || (cache && cache.learn) || null, predlog: (pl && pl.preds) || (cache && cache.predlog) || [], expertBt: xbt || (cache && cache.expertBt) || null, fresh: !!auto };
-  if (auto) { try { await S.store.set("autoCache", { auto, results: now.results, learn: now.learn, predlog: now.predlog, expertBt: now.expertBt }); } catch (e) { /* Speicher voll */ } }
-  if (fbt) { S.fbTeam = fbt; try { await S.store.set("fbTeamCache", fbt); } catch (e) { /* Speicher voll */ } } else S.fbTeam = await S.store.get("fbTeamCache", null);
+/** Auto-Daten der Pipeline (Faktoren, Ergebnisse, Prognose-Log, Lernstand) aus Netz-Antwort und lokalem Stand zusammenführen. Je Datei gewinnt das Netz, sonst der zuletzt gespeicherte Stand. */
+function applyAuto(net, cache) {
+  const g = (k) => (net && net[k] ? net[k].j : null), c = cache || {}, st = { ...(c.stamps || {}) }; for (const k of DATA_FILES) if (net && net[k]) st[k] = net[k].stamp;
+  const now = { auto: g("auto") || c.auto || null, results: (g("results") && g("results").results) || c.results || [], learn: g("learn") || c.learn || null, predlog: (g("predlog") && g("predlog").preds) || c.predlog || [], expertBt: g("expert_bt") || c.expertBt || null, fresh: !!g("auto"), stamps: st };
   S.auto = now; S.autoFx = {}; if (now.auto) { for (const [k, v] of Object.entries(now.auto.fb || {})) S.autoFx["fb|" + k] = v; for (const [k, v] of Object.entries(now.auto.nfl || {})) S.autoFx["nfl|" + k] = v; }
+  if (g("fb_team")) S.fbTeam = g("fb_team"); return now;
+}
+/** Welche Dateien sind gegenüber dem lokalen Stand neu? Ohne ETag (z. B. lokaler Testserver) gilt „neu“. */
+function changedFiles(net, cache, snapC) {
+  const out = []; for (const k of DATA_FILES) { if (!net[k]) continue; const old = k === "snapshot" ? snapC && snapC.stamp : cache && cache.stamps && cache.stamps[k]; if (!net[k].stamp || net[k].stamp !== old) out.push(k); } return out;
+}
+/** Auto-Daten neu holen (Knopf „Aktualisieren“): ohne Snapshot, sonst wie beim Start. */
+async function loadAuto() {
+  const o = {}; await Promise.all(DATA_FILES.filter((k) => k !== "snapshot").map(async (k) => { o[k] = await netGet(k); }));
+  const cache = await S.store.get("autoCache", null); const now = applyAuto(o, cache); await persistData(o, null, now);
+}
+async function persistData(net, snapC, now, fbChanged) {
+  try { if (net.snapshot && net.snapshot.j) await S.store.set("snapCache", { j: net.snapshot.j, stamp: net.snapshot.stamp }); } catch (e) { /* Speicher voll */ }
+  try { if (net.auto) await S.store.set("autoCache", { auto: now.auto, results: now.results, learn: now.learn, predlog: now.predlog, expertBt: now.expertBt, stamps: now.stamps }); } catch (e) { /* Speicher voll */ }
+  try { if (net.fb_team && net.fb_team.j) await S.store.set("fbTeamCache", net.fb_team.j); } catch (e) { /* Speicher voll */ }
+}
+/** Frische Daten nachladen, nachdem die Ansicht schon steht. Zeichnet nur neu, wenn sich etwas geändert hat. */
+async function refreshData(netP, cache, snapC) {
+  const net = await netP; const ch = changedFiles(net, cache, snapC); let again = false;
+  if (ch.length) {
+    if (net.snapshot && net.snapshot.j && ch.includes("snapshot")) applySnap(net.snapshot.j);
+    const now = applyAuto(net, cache); await persistData(net, snapC, now);
+  }
+  const stamps = S.auto && S.auto.stamps || {}; const key = ["predlog", "results", "auto"].map((k) => stamps[k]).join("|"); const known = ["predlog", "results", "auto"].every((k) => stamps[k]);
+  const last = await S.store.get("syncStamp", null);
+  if (ch.length || !known || key !== last) { const r = await T.syncAuto(); again = r.merged > 0 || r.n > 0 || r.changed; if (known) await S.store.set("syncStamp", key); }
+  if (ch.length || again) { rebuild(); X.warm(); }
+  await T.logAll(topRows());
+  if (ch.length || again) { const a = document.activeElement; if (!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) await render(); }
 }
 async function boot() {
   try {
     S.store = await openStore({ forceFallback: Q.has("nostore") }); S.settings = { theme: "auto", ...(await S.store.get("settings", {})) }; S.ov = await S.store.get("oddsOverrides", {}); applyTheme(); await T.load();
-    await loadSnapshot(); await loadAuto(); S.live = await S.store.get("live", null); S.liveStatus = S.live ? S.live.status || [] : []; await T.syncAuto(); rebuild(); await T.logAll(topRows()); parseRoute();
-    await render(); window.__app = { S, M, LV, C, T, render, liveRefresh, version: APP_VERSION }; document.documentElement.dataset.ready = "1";
+    S.snapImp = await S.store.get("snapshotImport", null); const netP = fetchAll(); const snapC = await S.store.get("snapCache", null), cache = await S.store.get("autoCache", null), fbC = await S.store.get("fbTeamCache", null);
+    const fast = !!(snapC && snapC.j && cache && cache.auto && fbC); // Warmstart: gespeicherter Stand sofort, Netz im Hintergrund
+    if (fast) { applySnap(snapC.j); applyAuto(null, cache); S.fbTeam = fbC; S.live = await S.store.get("live", null); S.liveStatus = S.live ? S.live.status || [] : []; rebuild(); }
+    else { // Erststart: nur Snapshot und Auto-Daten abwarten, den Rest (Log, Lernstand, Ergebnisse) im Hintergrund nachladen
+      const [sn, au] = await Promise.all([netPs.snapshot, netPs.auto]); applySnap(sn && sn.j ? sn.j : snapC && snapC.j); applyAuto({ snapshot: sn, auto: au }, cache); S.fbTeam = fbC || null; S.live = await S.store.get("live", null); S.liveStatus = S.live ? S.live.status || [] : []; rebuild(); }
+    parseRoute();
+    await render(); const bg = refreshData(netP, cache, snapC).catch((e) => console.warn("Aktualisierung:", e)).then(() => { document.documentElement.dataset.bg = "1"; }); window.__app = { S, M, LV, C, T, render, liveRefresh, version: APP_VERSION, bg }; document.documentElement.dataset.ready = "1"; setTimeout(() => X.warm(), 300);
   } catch (e) { $("#app").innerHTML = `<div class="empty"><h2>Start fehlgeschlagen</h2><div>${esc(e.message)}</div><button class="btn primary" onclick="location.reload()">Neu laden</button></div>`; console.error(e); return; }
   $("#app").addEventListener("click", onClick); $("#tabbar").addEventListener("click", onClick); document.addEventListener("change", onChange);
   document.addEventListener("input", (e) => { if (e.target.id === "f-tsearch") { S.ui.tq = e.target.value; const el = document.getElementById("tsres"); if (el) el.innerHTML = teamSearchHtml(); return; } if (T.onInput(e)) return; if (/^(cv|mg|kl|cb)-/.test(e.target.id || "")) calcUpdate(); });
