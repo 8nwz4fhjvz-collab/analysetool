@@ -2,6 +2,7 @@
 // Rechnung: calc.js (getestet). Hier nur Zustand, Speicher und Darstellung im Stil der App (echtes HTML/CSS).
 import * as M from "./model.js";
 import * as C from "./calc.js";
+import * as TU from "./tune.js";
 const { D, P, SG, num, clamp, odd } = M;
 
 export function createTools(env) {
@@ -29,7 +30,7 @@ export function createTools(env) {
   const hooks = () => ({ fb: (g) => hk1().fb(g), nfl: (g, m, t, x) => { cap[C.nflKey(g)] = { m, t: t + C.nflTeamAdj(x) }; return hk1().nfl(g, m, t, x); }, post: (rows, h) => { const hh = hk1(); HK1 = null; return hh.post(rows, h); } });
   const autoOf = (key) => (autoFx()[key] && autoFx()[key].f) || null;
   const calCfg = (sp) => (st.learnOn && st.learned && st.learned[sp] && st.learned[sp].active ? st.learned[sp] : null);
-  const cal = (sp, p, mk) => { const c = calCfg(sp); if (sp !== "fb" || !mk) return c ? C.applyCal(p, mk, c) : p; if (c && c.wm > 0) return C.applyCal(p, mk, c); return C.blendFb(c ? C.applyCal(p, mk, c) : p, mk); };
+  const cal = (sp, p, mk) => { const c = calCfg(sp); if (sp !== "fb") return c ? C.applyCal(p, mk, c) : p; const lc = c && c.layered ? c : null; const q = mk ? TU.applyFb(p, mk) : p; return lc ? C.applyCal(q, mk, lc) : q; }; // 1.9.0: gelernte Mischung + Platt, danach Feinkalibrierung
   const keyFb = (g, hk, ak) => (g ? C.fbKey(g) : "fb|free|" + hk + "|" + ak);
   const fbEffect = (key) => { if (!st.factorsOn) return null; const inp = C.mergeFx(autoOf(key), st.inputs[key]); return C.hasInputs(inp) ? C.fbFactorEffect(inp, C.effWeights(st.factors.fb, st.learnOn ? st.learnedW.fb : null)) : null; };
 
@@ -126,7 +127,7 @@ export function createTools(env) {
   }
   function fbExtras(c) { return `${factorFold(c.key, fbFactorHtml(c.key, c.hn, c.an))}${ahTt(c.gr, c.lam.lh)}${liveFold(c.lam.lh, c.lam.la)}`; }
   function nflExtras(r) {
-    const g = r.g; const pm = M.marginPmf(r.mg, 13.5, true); const base = Math.round(-r.mg * 2) / 2; const rows = []; for (let d = -3; d <= 3.001; d += 0.5) { const s = base + d; rows.push([g.h + " " + SG(s, 1), M.cover(pm, s)]); }
+    const g = r.g; const pm = M.marginPmf(r.mg, TU.tune().nfl.sdM, true); const base = Math.round(-r.mg * 2) / 2; const rows = []; for (let d = -3; d <= 3.001; d += 0.5) { const s = base + d; rows.push([g.h + " " + SG(s, 1), M.cover(pm, s)]); }
     const t1 = table([g.h + " Spread", g.h + " deckt", "Push", g.a + " deckt"], rows.map(([l, c]) => [l, { html: P(c[0], 0), v: c[0] }, { html: c[1] > 0.0005 ? P(c[1], 0) : "–", v: c[1] * 4 }, { html: P(c[2], 0), v: c[2] }]), "heatt");
     return `${factorFold(C.nflKey(g), nflFactorHtml(g, S.model.NFL_NAMES[g.h] || g.h, S.model.NFL_NAMES[g.a] || g.a))}${fold("Spread-Heatmap", `<div id="s-ah-b">${t1}<p class="hint">Deckungswahrscheinlichkeit je Spread aus der Margenverteilung (Key-Numbers berücksichtigt).</p></div>`, { id: "ah" })}`;
   }

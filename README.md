@@ -226,3 +226,28 @@ Ursachen und Maßnahmen: (1) `settle` zerlegte die Markt-ID bei jedem Aufruf (Mi
 Pipeline: `pipeline/auto/learn.mjs` baut bei jedem Lauf die Scheine für heute und die nächsten zwei Tage und schreibt `data/slips.json` (je Tag und Band ein Schein, bis zum Anstoß des ersten Spiels fortgeschrieben, danach eingefroren, 120 Tage). Abrechnung in der App aus dem Prognose-Log: ein verlorenes Bein = verloren, ein Bein mit Einsatz zurück zählt als Quote 1,0, alle Beine zurück = ungültig, ROI bei 1 Einheit je Schein zur echten Gesamtquote. Zeugnis › „Zeugnis: Tagesscheine“ zeigt je Band n, Treffer, Modell, Markt, ROI und die einzelnen Scheine.
 
 Backtest der Methode (`tools/expert_backtest.mjs`, Walk-forward, Eröffnungskurse, nur Märkte mit historischer Quote: Fußball 1X2 und Über/Unter 2,5, NFL Sieger/Spread/Total), 556 Fußball- und 219 NFL-Spieltage, ROI bei 1 Einheit je Schein: Fußball Quote 2: −11,4 %, ≈ 4: −9,8 %, 5–8: +1,7 %, ≈ 10: −10,1 % (Konfidenzintervalle enthalten jeweils 0 außer bei Quote 2); NFL −6,2 %, +11,5 %, +12,0 %, −4,4 % (n 163–211, Intervalle ±20–35 Punkte, nicht belastbar). Die Modell-Chance der Scheine lag im Fußball 2–5 Punkte über der Trefferquote, die Trefferquote entspricht etwa der Marktchance: ein Vorteil gegenüber dem Markt ist nicht belegt, die Buchmachermarge frisst im Schnitt rund 10 %.
+
+## 1.9.0: NFL-Scheine und genauere Analysen
+
+**Auswahl bei den Tagesscheinen** (Experte › Tagesscheine): Alle (Fußball und NFL je Tag, wie 1.8) · Fußball (nur Fußball je Tag) · NFL (nur NFL, Zeitraum die laufende NFL-Woche bis einschließlich Montagsspiel; Anstoßzeiten sind deutsche Zeit, daher Woche Mi–Di). Gleiche Regeln: ein Bein je Spiel, nur echte Quoten, halbes Modellvertrauen, „kein Schein“ mit Begründung, wenn ein Band nicht erreichbar ist. Die Pipeline protokolliert alle drei Auswahlen getrennt (`data/slips.json`, IDs `Tag|Band`, `fb|Tag|Band`, `nfl|Wochenbeginn|Band`); das Zeugnis zeigt Abrechnung und Backtest je Auswahl.
+
+Backtest NFL-Wochenscheine (`tools/expert_backtest.mjs`, nflverse 2019–2026, Schlusskurse, 157 Wochen, je Woche ein Schein je Band, Feinabstimmung walk-forward): Quote 2,0–2,2: ROI −13,7 % (n 151), ≈ 4: +13,9 % (n 157, CI −9…+37 %), 5–8: +14,6 % (n 157, CI −13…+44 %), ≈ 10: +2,2 % (n 151, CI −40…+38 %). Alle Intervalle schließen 0 ein; die reine Marktauswahl (Kontrolle ohne Modell) zeigt ähnliche Werte – kein belegter Vorteil.
+
+**Genauigkeit** (`tools/accuracy.mjs`, Walk-forward: Fit nur auf früheren Spielen, Neufit alle 28 Tage, Test = letzte 40 % der Tage; Fußball 6.002 Testspiele aus 14.101, NFL 824 aus 2.140). Ergebnis der Diagnose: Gegen die Marktquoten bringt das Modell im Mittel keine zusätzliche Information; die Marktquoten sind aber leicht zu flach (Favoriten und Remis etwas unterschätzt), und das Über/Unter-Modell lag deutlich hinter der Über/Unter-Quote.
+
+| Prüfung (Test, Log-Loss / Brier) | vorher (1.8) | nachher (1.9) | Markt |
+| --- | --- | --- | --- |
+| Fußball 1X2 | 0,9931 / 0,5928 | 0,9909 / 0,5916 | 0,9923 / 0,5923 |
+| Fußball Über 2,5 | 0,6850 / 0,2460 (Kalibrierfehler 4,1 pp) | 0,6755 / 0,2414 (1,7 pp) | 0,6755 |
+| Fußball Über 1,5 / 3,5 | 0,5405 / 0,6092 | 0,5311 / 0,6007 | – |
+| Fußball beide treffen | 0,6881 (3,5 pp) | 0,6824 (0,8 pp) | – |
+| NFL Sieger | 0,6078 / 0,2098 (5,2 pp) | 0,6018 / 0,2076 (2,9 pp) | 0,6019 |
+| NFL Spread (Marktlinie) | 0,6961 | 0,6946 | 0,6933 |
+| NFL Total (Marktlinie) | 0,6942 | 0,6932 | 0,6934 |
+| NFL Alternativ-Handicaps ±3,5/±7,5 | 0,6159 (2,2 pp) | 0,6136 (1,2 pp) | – |
+
+Behalten (in `js/tune.js`, täglich von `pipeline/auto/learn.mjs` neu gefittet, Werte in `data/learn.json` und `data/auto.json` → `tune`): Modellanteil 1X2 gelernt (derzeit 0 %), Platt-Kalibrierung je Ausgang (a ≈ 1,14), Torerwartung an die Über/Unter-Quote angepasst (Modellanteil derzeit 0 %; wirkt auf alle Tormärkte), NFL-Mischgewichte (derzeit 0 %) und Streuungen (Sieg 11, Handicap 12, Total 13 Pkt.). Die Feinkalibrierung aus dem eigenen Prognose-Log setzt jetzt auf dieser Mischung auf (enger Prior), statt das Modell wieder auf 75 % zu heben.
+
+Verworfen (kein Gewinn im Test): Gewicht je Liga (0,9923 wie global), Remis-Aufschlag (0,9923, k ≈ 1,01), Ruhetage Fußball (0,9925), andere Zeitzerfälle/Schrumpfungen (300/6 bleibt am besten: 200/6 1,0116, 450/6 1,0118, 300/3 1,0117, 300/10 1,0123 Modell-Log-Loss), Heimvorteil je Saison NFL (0,6044 schlechter), NFL Ruhetage/Bye/QB-Wechsel als Zusatz (0,6019 statt 0,6018: kein Gewinn). Aufsteiger/neue Teams: Modell klar schlechter als der Markt (1,084 gegen 1,041 bei n 295), durch den Marktanteil bereits abgefangen.
+
+Tippexperte (Backtest, Fußball Test): Band Mittel getroffen 52,8 % bei 52,4 % vorhergesagt (vorher 51,3 % bei 55,3 %), Hoch 29,6 % / 29,6 % (vorher 29,8 / 32,6), Lotto 17,8 / 18,9 (vorher 15,3 / 18,1); ROI Mittel −7,5 → −5,2 %, Hoch −11,3 → −5,4 %, Lotto −20,9 → −16,9 %. Die Optimismus-Lücke in den höheren Bändern ist beim Fußball damit geschlossen, beim NFL-Band Hoch kleiner (38,1 → 36,4 % vorhergesagt bei 30,9 % getroffen). Ein Gewinn ist damit nicht belegt: alle Bänder bleiben im Minus, die Marge frisst den Rest.

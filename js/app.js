@@ -3,7 +3,7 @@ import { openStore } from "./store.js";
 import * as EX from "./expert.js";
 import * as M from "./model.js";
 import * as LV from "./live.js";
-import * as C from "./calc.js";
+import * as C from "./calc.js"; import * as TU from "./tune.js";
 import * as NC from "./nflcmp.js";
 import * as FC from "./fbcmp.js";
 import * as PL from "./plus.js";
@@ -13,7 +13,7 @@ import { createExpert } from "./expertui.js";
 const { D, P, SG, num, clamp, odd } = M;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const APP_VERSION = "1.8.0";
+const APP_VERSION = "1.9.0";
 const Q = new URLSearchParams(location.search);
 
 /* ============================ Zustand ============================ */
@@ -270,7 +270,7 @@ function detailFb(g, hk, ak, cmp, withOdds) {
   ${X.gameBets(g)}
   ${fbCompare(g, hk, ak, { fkey, lam, gr0, gr, mk })}
   <section class="sect" id="s-mk"><h2>Märkte</h2><div class="scroll-x"><table class="t"><thead><tr><th>Markt</th><th class="r">Wahrsch.</th><th class="r">Faire Quote</th></tr></thead><tbody>${o.map((p, i) => `<tr><td>${names[i]}</td><td class="r">${P(p)}</td><td class="r">${odd(p)}</td></tr>`).join("")}${mrows.map((r) => `<tr><td>${r[0]}</td><td class="r">${P(r[1])}</td><td class="r">${odd(r[1])}</td></tr>`).join("")}</tbody></table></div>${mk ? `<p class="hint">Alle Märkte kommen aus einer Verteilung: Die Ergebnismatrix ist auf das gemischte 1X2 umgewichtet (Backtest: Über-2,5-Log-Loss 0,6871 → 0,6853).</p>` : ""}</section>
-  ${mk ? `<section class="sect"><h2>Modell gegen Markt</h2><div class="scroll-x"><table class="t"><thead><tr><th></th><th class="r">Quote</th><th class="r">Markt</th><th class="r">Roh</th><th class="r">Mix</th><th class="r">Value</th></tr></thead><tbody>${[0, 1, 2].map((i) => { const v = o[i] * odds[i] - 1; return `<tr><td>${names[i]}</td><td class="r">${D(odds[i], 2)}</td><td class="r">${P(mk[i])}</td><td class="r">${P(o0[i])}</td><td class="r">${P(o[i])}</td><td class="r">${pill(ampVal(v))}</td></tr>`; }).join("")}</tbody></table></div>${oddsSourcesHtml(g)}<p class="hint">Markt = Modellquote (Median der Quellen, sonst die einzige Quelle), Marge proportional entfernt. Roh = reines Modell (Edge bis ${SG(Math.max(...o0.map((p, i) => p * odds[i] - 1)) * 100, 0)} %, ungeprüft). Mix = ${Math.round(C.FB_BLEND.w * 100)} % Modell + ${Math.round((1 - C.FB_BLEND.w) * 100)} % Markt: ${fbBlendTxt()} Value und Wahrscheinlichkeiten oben beruhen auf dem Mix.</p></section>` : (g && (g.oddsMeta || (S.oddsSrc && S.oddsSrc[g.ts + "|" + g.h + "|" + g.a])) ? `<section class="sect"><h2>Buchmacherquoten</h2>${oddsSourcesHtml(g)}</section>` : "")}
+  ${mk ? `<section class="sect"><h2>Modell gegen Markt</h2><div class="scroll-x"><table class="t"><thead><tr><th></th><th class="r">Quote</th><th class="r">Markt</th><th class="r">Roh</th><th class="r">Mix</th><th class="r">Value</th></tr></thead><tbody>${[0, 1, 2].map((i) => { const v = o[i] * odds[i] - 1; return `<tr><td>${names[i]}</td><td class="r">${D(odds[i], 2)}</td><td class="r">${P(mk[i])}</td><td class="r">${P(o0[i])}</td><td class="r">${P(o[i])}</td><td class="r">${pill(ampVal(v))}</td></tr>`; }).join("")}</tbody></table></div>${oddsSourcesHtml(g)}<p class="hint">Markt = Modellquote (Median der Quellen, sonst die einzige Quelle), Marge proportional entfernt. Roh = reines Modell (Edge bis ${SG(Math.max(...o0.map((p, i) => p * odds[i] - 1)) * 100, 0)} %, ungeprüft). Mix = ${Math.round(TU.tune().fb.w * 100)} % Modell + ${Math.round((1 - TU.tune().fb.w) * 100)} % Markt${TU.tune().fb.platt ? ", danach Platt-Kalibrierung (Marktquoten sind leicht zu flach: Favoriten und Remis etwas unterschätzt)" : ""}; Gewicht und Kalibrierung lernt die Pipeline täglich neu. ${fbBlendTxt()} Value und Wahrscheinlichkeiten oben beruhen auf dem Mix.</p></section>` : (g && (g.oddsMeta || (S.oddsSrc && S.oddsSrc[g.ts + "|" + g.h + "|" + g.a])) ? `<section class="sect"><h2>Buchmacherquoten</h2>${oddsSourcesHtml(g)}</section>` : "")}
   ${T.heatFold(gr)}
   ${T.fbExtras({ key: fkey, hn: m.fbNm(hk), an: m.fbNm(ak), gr, lam })}
   ${ov ? fold("Eigene Quoten eintragen", `<div class="fgrid">${field("Heim", `<input id="o1" inputmode="decimal" value="${ov[0]}" placeholder="z. B. 2,10">`)}${field("Remis", `<input id="o2" inputmode="decimal" value="${ov[1]}" placeholder="3,40">`)}${field("Gast", `<input id="o3" inputmode="decimal" value="${ov[2]}" placeholder="3,60">`)}</div><div class="row"><button class="btn primary grow" data-act="saveOdds">Quoten speichern</button><button class="btn grow" data-act="clearOdds">Entfernen</button></div><p class="hint">Gespeichert auf dem Gerät. Quoten kommen automatisch aus football-data.co.uk, ESPN/DraftKings und Bovada (Pipeline). Eigene Werte hier überschreiben das jeweilige Spiel auf dem Gerät.</p>`, { id: "odds" }) : ""}
@@ -306,7 +306,7 @@ function nflCompare(g, r) {
   return fold("Teamvergleich" , NC.compareHtml(cmp, { names: { h: nfN(g.h), a: nfN(g.a) }, exp, qb, inj: r ? { h: short(g.h), a: short(g.a) } : null, h2h, meta }), { id: "cmp", open: true, tag: cmp.advA + " : " + cmp.advH + " Vorteile" });
 }
 function detailNfl(r) {
-  const m = S.model; const g = r.g; const pm = M.marginPmf(r.mg, 13.5, true); const tp = M.totPmf(r.exp, 13); const cv = g.mk !== null ? M.cover(pm, g.mk) : null; const ln = g.tot !== null ? g.tot : 45.2; const ov = M.overT(tp, ln); const pOver = ov[0] / Math.max(1e-9, ov[0] + ov[2]);
+  const m = S.model; const g = r.g; const pm = M.marginPmf(r.mg, TU.tune().nfl.sdM, true); const tp = M.totPmf(r.exp, TU.tune().nfl.sdT); const cv = g.mk !== null ? M.cover(pm, g.mk) : null; const ln = g.tot !== null ? g.tot : 45.2; const ov = M.overT(tp, ln); const pOver = ov[0] / Math.max(1e-9, ov[0] + ov[2]);
   const hn = nfN(g.h), an = nfN(g.a); const wx = S.model.NFL_WX_[g.ts + "|" + g.h]; const sLine = g.mk !== null ? g.mk : 0;
   const bars = pm.filter((o) => o.k >= -24 && o.k <= 24); const mx = Math.max(...bars.map((b) => b.p));
   setCur({ sp: "nfl", key: C.nflKey(g), praw: r.praw || r.o, mk: null, comp: "NFL", h: g.h, a: g.a, ts: g.ts, p: r.o, names: [g.h, g.a], hn, an });
@@ -551,7 +551,7 @@ function applySnap(bundled) {
 function applyAuto(net, cache) {
   const g = (k) => (net && net[k] ? net[k].j : null), c = cache || {}, st = { ...(c.stamps || {}) }; for (const k of DATA_FILES) if (net && net[k]) st[k] = net[k].stamp;
   const now = { auto: g("auto") || c.auto || null, results: (g("results") && g("results").results) || c.results || [], learn: g("learn") || c.learn || null, predlog: (g("predlog") && g("predlog").preds) || c.predlog || [], expertBt: g("expert_bt") || c.expertBt || null, fresh: !!g("auto"), stamps: st };
-  S.auto = now; S.autoFx = {}; if (now.auto) { for (const [k, v] of Object.entries(now.auto.fb || {})) S.autoFx["fb|" + k] = v; for (const [k, v] of Object.entries(now.auto.nfl || {})) S.autoFx["nfl|" + k] = v; }
+  S.auto = now; TU.setTune((now.auto && now.auto.tune) || (now.learn && now.learn.tune) || null); S.autoFx = {}; if (now.auto) { for (const [k, v] of Object.entries(now.auto.fb || {})) S.autoFx["fb|" + k] = v; for (const [k, v] of Object.entries(now.auto.nfl || {})) S.autoFx["nfl|" + k] = v; }
   if (g("fb_team")) S.fbTeam = g("fb_team"); return now;
 }
 /** Welche Dateien sind gegenüber dem lokalen Stand neu? Ohne ETag (z. B. lokaler Testserver) gilt „neu“. */

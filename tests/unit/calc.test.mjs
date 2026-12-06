@@ -53,7 +53,7 @@ test("Lernschleife: Ergebnisse abgleichen, Duplikate, Güteverlauf, Hooks kalibr
   const m = C.mergeResults([res[0]], [res[0], res[1]]); assert.equal(m.length, 2);
   const mk = synth(60, 1.5, 3).map((r, i) => ({ id: i, sp: "fb", p: r.p, praw: r.p, out: r.o, result: "1:0", saved: "2026-01-01T00:00:00Z", resolved: new Date(2026, 0, 2 + i).toISOString() }));
   const L = C.learnFrom(mk); assert.equal(L.fb.n, 60); assert.equal(L.fb.hist.length, 60); assert.equal(L.nfl.n, 0); assert.ok(L.fb.hist[59].cumHit >= 0 && L.fb.hist[59].cumHit <= 1); assert.equal(L.fb.pairs.length, 180); assert.ok(C.calibPts(L.fb.pairs, 10).length >= 3);
-  const cal = { fb: { active: true, beta: 0.7, wm: 0 }, nfl: { active: true, beta: 0.8, wm: 0 } }; const raw = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); const rr = M.createModel(S, undefined, C.makeHooks({ cal })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
+  const cal = { fb: { active: true, beta: 0.7, wm: 0, layered: true }, nfl: { active: true, beta: 0.8, wm: 0 } }; const raw = M.createModel(S, undefined, C.makeHooks({})).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true); const rr = M.createModel(S, undefined, C.makeHooks({ cal })).topRows(2.5, 1.9, 25, 13.5, 13, 45.2, true, true);
   rr.forEach((r, i) => { near(sum(r.o), 1, 1e-9); assert.ok(r.cal); assert.ok(r.blend || r.pTop <= raw[i].pTop + 1e-12, "β<1 macht flacher"); }); assert.ok(rr.every((r) => r.praw));
 });
 

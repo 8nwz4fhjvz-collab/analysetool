@@ -2,6 +2,7 @@
 // Formeln stammen aus der Canvas-Page (Einflussfaktoren, Dixon-Coles-Fit/Backtest, Live-Anpassung, eSports) und sind in tests/unit/calc.test.mjs abgesichert.
 import * as M from "./model.js";
 import { berlinToUtc } from "./auto.js";
+import * as TU from "./tune.js";
 const { num, clamp, grid, outcome, overP, bttsP, wilson, boot, parseResults, fitDC, lambdasOf, backtest, evalBT, footEloRun, eloProbs, devigProp, ensWeights, scoreOf } = M;
 
 /* ============================ 1) Einflussfaktoren ============================ */
@@ -50,19 +51,19 @@ export function applyCal(p, mk, c) {
 const ll1 = (p, o) => -Math.log(Math.max(EPS, p[o]));
 export const MIN_LEARN = 20;
 /** Fit von β (Schärfe) und Marktanteil wm per MAP: Log-Loss + schwacher Prior auf β = 1 und wm = 0. recs: {p (Roh-Prognose), mk|null, o} */
-export function fitCal(recs) {
+export function fitCal(recs, { sdB = 0.15, sdW = 0.3 } = {}) {
   const n = recs.length; const out = { n, nm: recs.filter((r) => r.mk).length, beta: 1, wm: 0, active: false };
   if (n < MIN_LEARN) return out;
-  let bb = 1, bl = Infinity; for (let b = 0.5; b <= 1.6001; b += 0.01) { let l = 0.5 * Math.pow((b - 1) / 0.15, 2); for (const r of recs) l += ll1(power(r.p, b), r.o); if (l < bl) { bl = l; bb = b; } }
+  let bb = 1, bl = Infinity; for (let b = 0.5; b <= 1.6001; b += 0.01) { let l = 0.5 * Math.pow((b - 1) / sdB, 2); for (const r of recs) l += ll1(power(r.p, b), r.o); if (l < bl) { bl = l; bb = b; } }
   out.beta = Math.round(bb * 100) / 100;
   const withMk = recs.filter((r) => r.mk);
-  if (withMk.length >= MIN_LEARN) { let bw = 0, wl = Infinity; for (let w = 0; w <= 1.0001; w += 0.05) { let l = 0.5 * Math.pow(w / 0.3, 2); for (const r of withMk) { const q = power(r.p, out.beta).map((x, i) => (1 - w) * x + w * r.mk[i]); l += ll1(q, r.o); } if (l < wl) { wl = l; bw = w; } } out.wm = Math.round(bw * 100) / 100; }
+  if (withMk.length >= MIN_LEARN) { let bw = 0, wl = Infinity; for (let w = 0; w <= 1.0001; w += 0.05) { let l = 0.5 * Math.pow(w / sdW, 2); for (const r of withMk) { const q = power(r.p, out.beta).map((x, i) => (1 - w) * x + w * r.mk[i]); l += ll1(q, r.o); } if (l < wl) { wl = l; bw = w; } } out.wm = Math.round(bw * 100) / 100; }
   out.active = Math.abs(out.beta - 1) >= 0.02 || out.wm > 0; return out;
 }
 /** Walk-forward-Nutzen: Fit nur auf bisherigen Prognosen, Bewertung an der jeweils nächsten. Ehrlicher als der Fit auf allen Daten. */
-export function walkForward(recs) {
+export function walkForward(recs, opt = {}) {
   let n = 0, raw = 0, cal = 0, rb = 0, cb = 0; const br = (p, o) => p.reduce((s, x, k) => s + Math.pow(x - (o === k ? 1 : 0), 2), 0);
-  for (let i = MIN_LEARN; i < recs.length; i++) { const c = fitCal(recs.slice(0, i)); const r = recs[i]; const q = applyCal(r.p, r.mk, c); raw += ll1(r.p, r.o); cal += ll1(q, r.o); rb += br(r.p, r.o); cb += br(q, r.o); n++; }
+  for (let i = MIN_LEARN; i < recs.length; i++) { const c = fitCal(recs.slice(0, i), opt); const r = recs[i]; const q = applyCal(r.p, r.mk, c); raw += ll1(r.p, r.o); cal += ll1(q, r.o); rb += br(r.p, r.o); cb += br(q, r.o); n++; }
   return { n, rawLL: n ? raw / n : NaN, calLL: n ? cal / n : NaN, rawBrier: n ? rb / n : NaN, calBrier: n ? cb / n : NaN };
 }
 /** Güteverlauf über abgeglichene Prognosen (nach Ergebnis-Zeit sortiert): gleitendes Fenster und kumuliert. recs: {p, o, t} */
@@ -99,8 +100,9 @@ export function learnFrom(preds) {
   const done = preds.filter((p) => p.result && p.out !== null && p.out !== undefined && p.p).sort((a, b) => ((a.resolved || a.saved) < (b.resolved || b.saved) ? -1 : 1));
   const res = { at: new Date().toISOString(), n: done.length };
   for (const sp of ["fb", "nfl"]) {
-    const d = done.filter((p) => p.sp === sp); const recs = d.map((p) => ({ p: p.praw || p.p, mk: p.mk || null, o: p.out, t: p.resolved || p.saved }));
-    res[sp] = { ...fitCal(recs), wf: walkForward(recs), hist: qualityHistory(d.map((p) => ({ p: p.p, o: p.out, t: p.resolved || p.saved }))), pairs: d.flatMap((p) => p.p.map((x, k) => ({ p: x, o: p.out === k ? 1 : 0 }))) };
+    // Fußball (seit 1.9.0): Feinkalibrierung AUF der gelernten Mischung (js/tune.js, Backtest mit >10.000 Spielen), daher enger Prior auf β = 1
+    const d = done.filter((p) => p.sp === sp); const recs = d.map((p) => ({ p: sp === "fb" && p.praw && p.mk ? TU.applyFb(p.praw, p.mk) : p.praw || p.p, mk: p.mk || null, o: p.out, t: p.resolved || p.saved }));
+    res[sp] = { ...fitCal(recs, sp === "fb" ? { sdB: 0.05, sdW: 0.1 } : {}), layered: sp === "fb", wf: walkForward(recs, sp === "fb" ? { sdB: 0.05, sdW: 0.1 } : {}), hist: qualityHistory(d.map((p) => ({ p: p.p, o: p.out, t: p.resolved || p.saved }))), pairs: d.flatMap((p) => p.p.map((x, k) => ({ p: x, o: p.out === k ? 1 : 0 }))) };
   }
   return res;
 }
@@ -138,10 +140,17 @@ export function blendEval(rows, { step = 0.05, boot = 300, seed = 7 } = {}) {
   const cut = Math.floor(n * 0.6); const tr = mean(rs.slice(0, cut).map((_, i) => i)); const wTr = ws[best(tr)]; const hoIdx = rs.slice(cut).map((_, i) => cut + i); const ho = mean(hoIdx);
   return { n, step, curve: ws.map((w, j) => ({ w, ll: all[j] })), wBest: ws[best(all)], ci: [bs[Math.floor(boot * 0.025)], bs[Math.floor(boot * 0.975)]], llModel: all[ws.length - 1], llMarket: all[0], llBest: Math.min(...all), holdout: { n: n - cut, wTrain: wTr, llAtWTrain: ho[ws.indexOf(wTr)], llModel: ho[ws.length - 1], llMarket: ho[0] } };
 }
+/** Marktchance „Über“ einer Fußball-Torlinie mit Preisen für beide Seiten (bevorzugt 2,5), demarginiert. {line, p} oder null. */
+export function fbOuMarket(g) {
+  const meta = (g && g.oddsMeta) || {}; const mm = meta.m || {}; const two = (L) => { const o = mm["ou:" + L + ":o"], u = mm["ou:" + L + ":u"]; return o && u && o[0] > 1 && u[0] > 1 ? [o[0], u[0]] : null; };
+  let line = null, pr = two(2.5); if (pr) line = 2.5; else if (meta.ou && meta.ou.over > 1 && meta.ou.under > 1 && Math.abs(meta.ou.line % 1) === 0.5) { line = +meta.ou.line; pr = [+meta.ou.over, +meta.ou.under]; }
+  else { for (const L of [1.5, 3.5, 0.5, 4.5]) { pr = two(L); if (pr) { line = L; break; } } }
+  return pr ? { line, p: M.devigProp(pr)[0] } : null;
+}
 /** Fußball-Mischgewicht des Modells gegenüber der Marktquote (Backtest 2024–2026, tools/fb_blend_backtest.mjs; siehe README). */
 export const FB_BLEND = { w: 0.1 };
 /** Mischung Modell/Markt (1X2): w·Modell + (1−w)·Markt. */
-export function blendFb(p, mk, w = FB_BLEND.w) { return p.map((x, i) => w * x + (1 - w) * mk[i]); }
+export function blendFb(p, mk, w = TU.tune().fb.w) { return p.map((x, i) => w * x + (1 - w) * mk[i]); }
 /** Hooks für createModel: Einflussfaktoren (Auto-Werte + manuelle Überschreibung, gelernte Gewichte) und Kalibrierung der Ranglisten. */
 export function makeHooks({ factors = {}, inputs = {}, cal = {}, wxOf = () => null, factorsOn = true, autoFx = {}, learned = {} }) {
   const fxFb = (g) => mergeFx(autoFx[fbKey(g)] && autoFx[fbKey(g)].f, inputs[fbKey(g)]); const fxNfl = (g) => mergeFx(autoFx[nflKey(g)] && autoFx[nflKey(g)].f, inputs[nflKey(g)]);
@@ -153,14 +162,15 @@ export function makeHooks({ factors = {}, inputs = {}, cal = {}, wxOf = () => nu
     const M1 = m + dm, T1 = t + dt; rawNfl[nflKey(g)] = { m: M1 + qbS, t: T1 + wA, qb: qbS, wind: wA };
     // Modell zum Markt mischen; belegte Zusätze (Backup-QB auf den Spread, Wind auf den Total) wirken danach voll auf die Linie
     const hasMk = g.mk !== null && g.mk !== undefined, hasTot = g.tot !== null && g.tot !== undefined;
-    dm = (hasMk ? NFL_BLEND.spread * M1 + (1 - NFL_BLEND.spread) * -g.mk : M1) + qbS - m;
-    dt = (hasTot ? NFL_BLEND.total * T1 + (1 - NFL_BLEND.total) * g.tot : T1) + wA - t;
+    const tn = TU.tune().nfl; // gelernte Mischgewichte (Standard 0,2 / 0,1)
+    dm = (hasMk ? tn.wS * M1 + (1 - tn.wS) * -g.mk : M1) + qbS - m;
+    dt = (hasTot ? tn.wT * T1 + (1 - tn.wT) * g.tot : T1) + wA - t;
     return Math.abs(dm) < 1e-12 && Math.abs(dt) < 1e-12 ? null : [dm, dt];
   };
   /** NFL: Rohwerte des Modells (ohne Marktschrumpfung), Abweichung zum Markt, Warnlabel und Edge-Deckel. */
   const nflGuard = (rows) => { for (const r of rows) { if (r.g.sp !== "nfl") continue; const raw = rawNfl[nflKey(r.g)]; if (!raw) continue; r.mgRaw = raw.m; r.expRaw = raw.t; const w = (r.warn || []).slice();
-      if (r.g.mk !== null && r.g.mk !== undefined) { r.dSp = -raw.m - r.g.mk; if (Math.abs(r.dSp) > NFL_BLEND.warnSpread) w.push("Modell-Spread weicht " + M.D(Math.abs(r.dSp), 1) + " Pkt. vom Markt ab (Warnschwelle " + NFL_BLEND.warnSpread + "): reines Modell " + M.D(-raw.m, 1) + " gegen Markt " + M.D(r.g.mk, 1) + "; die Anzeige ist zum Markt hin gemischt (" + Math.round(NFL_BLEND.spread * 100) + " % Modell)"); }
-      if (r.g.tot !== null && r.g.tot !== undefined) { r.dTot = raw.t - r.g.tot; if (Math.abs(r.dTot) > NFL_BLEND.warnTotal) w.push("Modell-Total weicht " + M.D(Math.abs(r.dTot), 1) + " Pkt. vom Markt ab (Warnschwelle " + NFL_BLEND.warnTotal + "): reines Modell " + M.D(raw.t, 1) + " gegen Markt " + M.D(r.g.tot, 1) + "; angezeigt wird der zum Markt hin gemischte Wert (" + Math.round(NFL_BLEND.total * 100) + " % Modell)"); }
+      if (r.g.mk !== null && r.g.mk !== undefined) { r.dSp = -raw.m - r.g.mk; if (Math.abs(r.dSp) > NFL_BLEND.warnSpread) w.push("Modell-Spread weicht " + M.D(Math.abs(r.dSp), 1) + " Pkt. vom Markt ab (Warnschwelle " + NFL_BLEND.warnSpread + "): reines Modell " + M.D(-raw.m, 1) + " gegen Markt " + M.D(r.g.mk, 1) + "; die Anzeige ist zum Markt hin gemischt (" + Math.round(TU.tune().nfl.wS * 100) + " % Modell)"); }
+      if (r.g.tot !== null && r.g.tot !== undefined) { r.dTot = raw.t - r.g.tot; if (Math.abs(r.dTot) > NFL_BLEND.warnTotal) w.push("Modell-Total weicht " + M.D(Math.abs(r.dTot), 1) + " Pkt. vom Markt ab (Warnschwelle " + NFL_BLEND.warnTotal + "): reines Modell " + M.D(raw.t, 1) + " gegen Markt " + M.D(r.g.tot, 1) + "; angezeigt wird der zum Markt hin gemischte Wert (" + Math.round(TU.tune().nfl.wT * 100) + " % Modell)"); }
       if (r.edge !== null && r.edge > NFL_BLEND.edgeMax) { r.edgeRaw = r.edge; r.edge = NFL_BLEND.edgeMax; w.push("Edge auf " + M.D(NFL_BLEND.edgeMax * 100, 0) + " % gedeckelt (gerechnet " + M.D(r.edgeRaw * 100, 1) + " %): bei NFL-Spreads gelten Edges über 10 % als Modellabweichung, nicht als Value"); }
       r.warn = w; } };
   const nflNotes = (rows) => { for (const r of rows) { if (r.g.sp !== "nfl") continue; const w = (r.warn || []).slice(); const wx = wxOf(r.g); const wa = windAdj(wx);
@@ -170,12 +180,15 @@ export function makeHooks({ factors = {}, inputs = {}, cal = {}, wxOf = () => nu
     if (r.g.neutral) w.push("Neutraler Platz: kein echter Heimvorteil, das Modell rechnet 1,9 Pkt. ein (Backtest n = 94: Abweichung −2,1 ± 2,8 Pkt., nicht belegt, daher unverändert) – Markt-Linie beachten");
     r.warn = w; } };
   const post = (rows, h) => { nflGuard(rows); nflNotes(rows); if (factorsOn) for (const r of rows) { if (r.g.sp !== "nfl") continue; const a = autoFx[nflKey(r.g)]; if (a && a.qb) r.warn = (r.warn || []).filter((w) => !/^QB\/Verletzungen nicht im Modell/.test(w)).concat(a.qb.h && a.qb.h.p > 0 || a.qb.a && a.qb.a.p > 0 ? ["QB-Status automatisch eingerechnet: Spread " + M.SG(NFL_QB.spread * ((a.qb.a ? a.qb.a.p : 0) - (a.qb.h ? a.qb.h.p : 0)), 1) + " Pkt. für das Heimteam (Backtest: Teams mit Backup-QB bleiben ca. 2 Pkt. unter der Linie); Total ohne belegten Effekt"] : []); }
-    const cf = cal.fb && cal.fb.active ? cal.fb : null, cn = cal.nfl && cal.nfl.active ? cal.nfl : null;
+    const cf = cal.fb && cal.fb.active && cal.fb.layered ? cal.fb : null, cn = cal.nfl && cal.nfl.active ? cal.nfl : null;
     for (const r of rows) {
-      if (r.g.sp === "fb" && (cf || r.g.odds && r.g.odds.length === 3)) { const hasMk = r.g.odds && r.g.odds.length === 3 && r.g.odds.every((x) => x > 1); const mk = hasMk ? devigProp(r.g.odds) : null; const pure = r.o; let q = pure; if (cf) { q = applyCal(q, mk, cf); r.cal = true; }
-        if (mk && !(cf && cf.wm > 0)) { q = blendFb(q, mk); r.blend = FB_BLEND.w; } if (q === pure) continue; r.praw = pure; r.o = q; if (r.lh > 0 && r.la > 0) { const gq = M.rescaleGrid(M.grid(r.lh, r.la, r.rho || 0), q); r.pOver = M.overP(gq, r.line); r.p25 = M.overP(gq, 2.5); r.bt = M.bttsP(gq); } let bi = 0; for (let i = 1; i < 3; i++) if (r.o[i] > r.o[bi]) bi = i; r.pTop = r.o[bi]; r.tip = bi === 0 ? "Sieg " + h.fbNm(r.g.h) : bi === 1 ? "Remis" : "Sieg " + h.fbNm(r.g.a);
+      if (r.g.sp === "fb" && (cf || r.g.odds && r.g.odds.length === 3)) { const hasMk = r.g.odds && r.g.odds.length === 3 && r.g.odds.every((x) => x > 1); const mk = hasMk ? devigProp(r.g.odds) : null; const pure = r.o; let q = pure;
+        // 1.9.0: gelernte Mischung + Platt (js/tune.js), danach die Feinkalibrierung aus dem eigenen Prognose-Log
+        if (mk) { q = TU.applyFb(q, mk); r.blend = TU.tune().fb.w; } if (cf) { q = applyCal(q, mk, cf); r.cal = true; }
+        const ouM = fbOuMarket(r.g); if (ouM && r.lh > 0 && r.la > 0 && TU.tune().fb.wOu < 1) { const pm = M.overP(M.rescaleGrid(M.grid(r.lh, r.la, r.rho || 0), q), ouM.line); const s = TU.lambdaScale(r.lh, r.la, r.rho, q, ouM.line, TU.ouTarget(pm, ouM.p)); if (Math.abs(s - 1) > 1e-6) { r.lhRaw = r.lh; r.laRaw = r.la; r.lh *= s; r.la *= s; r.ouMk = ouM; } }
+        if (q === pure && !r.ouMk) continue; r.praw = pure; r.o = q; if (r.lh > 0 && r.la > 0) { const gq = M.rescaleGrid(M.grid(r.lh, r.la, r.rho || 0), q); r.pOver = M.overP(gq, r.line); r.p25 = M.overP(gq, 2.5); r.bt = M.bttsP(gq); } let bi = 0; for (let i = 1; i < 3; i++) if (r.o[i] > r.o[bi]) bi = i; r.pTop = r.o[bi]; r.tip = bi === 0 ? "Sieg " + h.fbNm(r.g.h) : bi === 1 ? "Remis" : "Sieg " + h.fbNm(r.g.a);
         if (hasMk) { const nm = ["Heimsieg", "Remis", "Auswärtssieg"]; let be = -9; for (let i = 0; i < 3; i++) { const e = r.o[i] * r.g.odds[i] - 1; if (e > be) { be = e; r.eLab = nm[i] + " @ " + M.D(r.g.odds[i], 2); r.eP = r.o[i]; } } r.edge = be; } }
-      else if (r.g.sp === "nfl" && cn) { r.praw = r.o; r.o = applyCal(r.o, null, cn); r.pTop = Math.max(...r.o); r.tip = (r.o[0] >= 0.5 ? h.NFL_NAMES[r.g.h] || r.g.h : h.NFL_NAMES[r.g.a] || r.g.a) + " gewinnt"; r.cal = true; }
+      else if (r.g.sp === "nfl" && (cn || TU.tune().nfl.sdW !== 13.5) && isFinite(r.mg)) { const pw = TU.nflWin(r.mg, TU.tune().nfl.sdW); r.praw = [pw, 1 - pw]; r.o = cn ? applyCal(r.praw, null, cn) : r.praw.slice(); r.pTop = Math.max(...r.o); r.tip = (r.o[0] >= 0.5 ? h.NFL_NAMES[r.g.h] || r.g.h : h.NFL_NAMES[r.g.a] || r.g.a) + " gewinnt"; r.cal = true; }
     } return rows; };
   return { fb, nfl, post };
 }

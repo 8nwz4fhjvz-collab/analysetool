@@ -792,6 +792,28 @@ test("Tagesscheine: Zeugnis rechnet protokollierte Scheine ab (alle Beine, ROI z
   assert(/Backtest der Schein-Methode/.test(sec), "Backtest-Tabelle"); eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf"); eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
 });
 
+/* ---------- Tagesscheine: Auswahl Alle / Fußball / NFL (1.9.0) ---------- */
+test("Tagesscheine: Auswahl Fußball und NFL – NFL-Woche statt Tag, nur NFL-Beine, Zeugnis je Auswahl", async () => {
+  const ctx = await newCtx({ auto: true }); const p = await open(ctx, AU, "#/experte/tag"); await p.waitForSelector(".xslip");
+  const opts = await p.locator(".xslipopt button").allInnerTexts(); eq(opts.join("|"), "Alle|Fußball|NFL", "drei Auswahlen"); assert(await p.locator('.xslipopt button[data-v="alle"]').getAttribute("aria-pressed") === "true", "Standard Alle");
+  await p.click('.xslipopt button[data-v="fb"]'); await p.waitForTimeout(250); assert(/Fußball-Scheine · /.test(await p.locator("h2").filter({ hasText: "Scheine ·" }).innerText()), "Fußball-Titel"); eq(await p.locator(".xslip").count(), 4, "vier Karten Fußball");
+  for (const t of await p.locator(".xslip .xsl-h b").allInnerTexts()) assert(!/ @ /.test(t), "Fußball ohne NFL-Spiel: " + t);
+  await p.click('.xslipopt button[data-v="nfl"]'); await p.waitForTimeout(300);
+  assert(/NFL-Scheine · Woche /.test(await p.locator("h2").filter({ hasText: "Scheine ·" }).innerText()), "NFL-Titel mit Woche"); assert(await p.locator(".xnflweek").count() === 1 && (await p.locator(".daypick").count()) === 0, "Wochenhinweis statt Tagesauswahl");
+  assert(/Montagsspiel/.test(await p.locator(".xnflweek").innerText()), "Zeitraum erklärt"); eq(await p.locator(".xslip").count(), 4, "vier Karten NFL (oder ehrliche Leere)");
+  const bands = [[2, 2.2], [3.6, 4.5], [5, 8], [9, 12]];
+  for (let i = 0; i < 4; i++) { const c = p.locator(".xslip").nth(i); if (await c.evaluate((e) => e.classList.contains("xslip-none"))) { assert(/Kein Schein/.test(await c.innerText()), "Leere mit Begründung"); continue; }
+    const odd = xnum((await c.locator(".xnums b").allInnerTexts())[0]); assert(odd >= bands[i][0] - 0.005 && odd <= bands[i][1] + 0.005, "NFL-Quote im Band " + odd);
+    const games = await c.locator(".xsl-h b").allInnerTexts(); assert(games.length >= 2 && games.every((t) => / @ /.test(t)), "nur NFL-Spiele: " + games.join("; ")); eq(new Set(games).size, games.length, "ein Bein je Spiel"); }
+  const made = p.locator(".xslip:not(.xslip-none)"); if (await made.count()) { await made.first().locator("[data-act=xslipadd]").click(); await p.waitForTimeout(250); assert(await made.first().locator("[data-act=xslipadd]").isDisabled(), "NFL-Schein übernehmbar"); }
+  eq(await p.evaluate(() => document.documentElement.scrollWidth), 390, "kein Überlauf");
+  await p.evaluate(() => { location.hash = "#/experte/zeugnis"; }); await p.waitForFunction(() => /Zeugnis: Tagesscheine/.test(document.body.innerText) && !/Protokoll wird geladen/.test(document.body.innerText));
+  await p.click('.xslipopt button[data-act=zslipopt][data-v="nfl"]'); await p.waitForTimeout(250); const sec = await p.locator("section:has(h2:has-text('Zeugnis: Tagesscheine'))").first().innerText();
+  assert(/Noch keine protokollierten Scheine für „NFL“|Je NFL-Woche/.test(sec), "NFL-Zeugnis getrennt"); assert(/NFL-Woche · Quote/.test(sec), "Backtest je NFL-Woche"); assert(!/Fußball · Quote/.test(sec), "kein Fußball-Backtest in NFL");
+  assert(/Feinabstimmung \(lernt automatisch\)/.test(await p.locator("body").innerText()), "Feinabstimmung sichtbar");
+  eq(p.errs.length, 0, "Fehler " + p.errs); await ctx.close();
+});
+
 ({ srv, url: BASE } = await serve(0));
 let fail = 0, skip = 0;
 for (const t of results) { if (only && !t.name.includes(only)) continue; const s = Date.now(); try { const r = await t.fn(); if (r === "skip") { skip++; console.log(`SKIP ${t.name}`); } else console.log(`PASS ${t.name} (${((Date.now() - s) / 1000).toFixed(1)} s)`); } catch (e) { fail++; console.log(`FAIL ${t.name}\n     ${String(e.message).split("\n")[0]}`); } }

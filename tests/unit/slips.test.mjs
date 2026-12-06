@@ -86,3 +86,22 @@ test("settle (vorkompiliert) liefert dasselbe wie die Referenz-Implementierung",
   const ids = ["1x2:0", "1x2:1", "1x2:2", "dc:1X", "dc:X2", "dc:12", "ml:h", "ml:a", "ah:h:-1.5", "ah:a:1.5", "ah:h:-3", "ah:a:0", "ou:2.5:o", "ou:2.5:u", "ou:3:o", "ou:3:u", "tt:h:1.5:o", "tt:a:0.5:u", "tt:h:2:o", "btts:y", "btts:n", "co:9.5:o", "zzz"];
   for (const id of ids) for (let h = 0; h <= 6; h++) for (let a = 0; a <= 6; a++) assert.equal(E.settle(id, h, a), ref(id, h, a), `${id} ${h}:${a}`);
 });
+/* ---------- 1.9.0: Auswahl Alle / Fußball / NFL ---------- */
+test("nflWeek: Woche Mi–Di deutscher Zeit (US Di–Mo), Zeitraum ab heute bis Dienstag", () => {
+  assert.deepEqual(E.nflWeek("2026-12-06"), { start: "2026-12-02", end: "2026-12-08", from: "2026-12-06", to: "2026-12-08" }, "Sonntag");
+  assert.equal(E.nflWeek("2026-12-08").start, "2026-12-02", "Dienstag (Montagsspiel um 02:15) gehört noch zur Woche"); assert.equal(E.nflWeek("2026-12-09").start, "2026-12-09", "Mittwoch: neue Woche");
+  assert.equal(E.slipId("alle", "2026-12-06", "q2"), "2026-12-06|q2", "Alle wie bis 1.8"); assert.equal(E.slipId("nfl", "2026-12-02", "q4"), "nfl|2026-12-02|q4");
+});
+test("buildDaySlips: Option fb nur Fußball je Tag, nfl nur NFL über die Woche; Protokoll und Zeugnis je Option getrennt", () => {
+  const nflTip = (key, os, ps) => [tip(key, "ml:h", ps[0], os[0], { sp: "nfl" }), tip(key, "ml:a", ps[1], os[1], { sp: "nfl" })];
+  const all = [...g1x2("F1", [1.5, 4, 6], [0.62, 0.23, 0.15]), ...g1x2("F2", [1.45, 4.2, 7], [0.64, 0.22, 0.14]), ...nflTip("N1", [1.45, 2.8], [0.66, 0.34]), ...nflTip("N2", [1.4, 3.0], [0.68, 0.32]), ...nflTip("N3", [1.5, 2.6], [0.64, 0.36])];
+  const days = { F1: "2026-12-06", F2: "2026-12-06", N1: "2026-12-06", N2: "2026-12-07", N3: "2026-12-08" }; const mt = (k) => ({ ts: days[k] + " 19:00", day: days[k], title: k, comp: "" });
+  const fb = E.buildDaySlips(all, { day: "2026-12-06", meta: mt, opt: "fb" }); assert.equal(fb.nGames, 2); assert.ok(fb.slips.every((x) => !x.slip || x.slip.legs.every((l) => l.sp === "fb")));
+  const nfl = E.buildDaySlips(all, { day: "2026-12-06", meta: mt, opt: "nfl" }); assert.equal(nfl.nGames, 3, "NFL über die Woche (So, Mo-Nacht, Di früh)"); assert.equal(nfl.week, "2026-12-02");
+  const q2 = nfl.slips.find((x) => x.band.id === "q2"); assert.ok(q2.slip && q2.slip.legs.every((l) => l.sp === "nfl"), "q2-NFL-Schein");
+  const alle = E.buildDaySlips(all, { day: "2026-12-06", meta: mt }); assert.equal(alle.nGames, 3, "Alle: nur der Tag, beide Sportarten");
+  const one = E.buildDaySlips(all.filter((t) => t.key !== "N2" && t.key !== "N3"), { day: "2026-12-06", meta: mt, opt: "nfl" }); assert.match(one.slips[0].why, /Nur ein NFL-Spiel.*NFL-Woche/);
+  const log = E.mergeSlipLog([], [{ day: "2026-12-06", opt: "alle", slips: alle.slips }, { day: "2026-12-06", opt: "fb", slips: fb.slips }, { day: nfl.week, opt: "nfl", slips: nfl.slips }], { now: "2026-12-06T10:00:00Z", isStarted: () => false });
+  assert.ok(log.some((s) => s.id === "nfl|2026-12-02|q2" && s.opt === "nfl")); assert.ok(log.some((s) => s.id.startsWith("2026-12-06|") && !s.opt)); assert.ok(log.some((s) => s.id.startsWith("fb|2026-12-06|") && s.opt === "fb"));
+  const rep = E.slipReport(log, []); assert.ok(rep.byOpt.nfl.q2.open >= 1, "NFL offen gezählt"); assert.equal(rep.byOpt.nfl.q2.open + rep.byOpt.alle.q2.open + rep.byOpt.fb.q2.open, log.filter((s) => s.band === "q2").length); assert.equal(rep.byBand.q2, rep.byOpt.alle.q2, "byBand = Alle");
+});

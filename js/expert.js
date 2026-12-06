@@ -1,7 +1,7 @@
 // Tippexperte: bewertet je Spiel alle Märkte aus EINER gemeinsamen Verteilung (Fußball: Ergebnismatrix, auf das marktgemischte 1X2
 // umgewichtet; NFL: Margin × Total aus der marktgemischten Linie), baut Kombi-Vorschläge, bewertet eigene Scheine und rechnet Tipps ab.
 // Rein und ohne DOM, damit unit-testbar und in der Pipeline (Protokoll, Backtest) nutzbar. Schwellen: belegt in tools/expert_backtest.mjs.
-import * as M from "./model.js";
+import * as M from "./model.js"; import { tune } from "./tune.js";
 
 /** Belegte Einstellungen (Zahlen aus tools/expert_backtest.mjs, siehe README „Tippexperte“). */
 export const EXPERT = {
@@ -135,7 +135,7 @@ export function distFb(lh, la, rho, t) {
   for (let x = 0; x < g.length; x++) for (let y = 0; y < g.length; y++) if (g[x][y] > 0) c.push([x, y, g[x][y]]); return c;
 }
 /** NFL: Heim-Margin m (Schlüsselzahlen) und Total t unabhängig; Teampunkte = (t ± m)/2. Nur Zellen mit merklicher Masse. */
-export function distNfl(m, t, sdM = EXPERT.nfl.sdM, sdT = EXPERT.nfl.sdT) {
+export function distNfl(m, t, sdM = tune().nfl.sdM, sdT = tune().nfl.sdT) { // gelernte Streuungen (Standard 13,5 / 13)
   const pm = M.marginPmf(m, sdM, true).filter((o) => o.p > 2e-5), pt = M.totPmf(t, sdT).filter((o) => o.p > 2e-5); const c = []; let s = 0;
   for (const a of pm) for (const b of pt) { const p = a.p * b.p; if (p < 1e-8) continue; c.push([(b.k + a.k) / 2, (b.k - a.k) / 2, p]); s += p; }
   return c.map((x) => [x[0], x[1], x[2] / s]);
@@ -498,6 +498,14 @@ export const SLIP_BANDS = [
   { id: "q10", l: "Quote ≈ 10", lo: 9, hi: 12, maxLegs: 8 },
 ];
 export const SLIP_BAND_OF = Object.fromEntries(SLIP_BANDS.map((b) => [b.id, b]));
+/** Auswahl der Tagesscheine (1.9.0): Alle = Fußball und NFL gemischt je Tag; Fußball = nur Fußball je Tag; NFL = nur NFL, Zeitraum die laufende NFL-Woche (bis zum Montagsspiel, Di früh deutscher Zeit). */
+export const SLIP_OPTS = [{ id: "alle", l: "Alle" }, { id: "fb", l: "Fußball" }, { id: "nfl", l: "NFL" }];
+const dnum = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5, dstr = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+/** NFL-Woche zu einem Berliner Tag (JJJJ-MM-TT). Anstoßzeiten sind deutsche Zeit: Donnerstagsspiel = Fr früh, Montagsspiel = Di früh.
+ *  Daher Woche Mittwoch bis Dienstag (deutsche Kalendertage) = US-Woche Dienstag bis Montag; Zeitraum der Scheine: ab heute bis Dienstag. */
+export function nflWeek(day) { const n = dnum(day); const wd = (n + 4) % 7; /* 0 = So … 3 = Mi */ const start = n - ((wd - 3 + 7) % 7); return { start: dstr(start), end: dstr(start + 6), from: day, to: dstr(start + 6) }; }
+/** Protokoll-Schlüssel eines Scheins: Alle bleibt „Tag|Band“ (wie bis 1.8), sonst „Option|Tag|Band“ (NFL: Wochenbeginn). */
+export const slipId = (opt, day, band) => (!opt || opt === "alle" ? day + "|" + band : opt + "|" + day + "|" + band);
 export const SLIP = { minLegs: 2, minLegOdds: 1.15, step: 0.002, maxPerGame: 14, maxGap: 0.10, trust: 0.5 };
 const halfLine = (x) => { const v = Math.abs(+x) * 2; return Math.abs(v - Math.round(v)) < 1e-9 && Math.round(v) % 2 === 1; };
 /** Märkte ohne „Einsatz zurück“-Fall: Sieger, Doppelte Chance, beide treffen, sowie Linien auf .5. Ganze und Viertellinien fallen weg, weil Modellchance und Quote dort nicht direkt vergleichbar sind (Push, halbe Gewinne). */
@@ -512,6 +520,7 @@ export function slipPool(all, o = {}) {
   const games = [];
   for (const [key, list] of groups) {
     const meta = o.meta ? o.meta(key) : null; if (o.meta && !meta) continue; if (o.day && (!meta || meta.day !== o.day)) continue;
+    if (o.from && (!meta || meta.day < o.from || meta.day > o.to)) continue; if (o.sp && list[0].sp && list[0].sp !== o.sp) continue;
     const priceById = {}; for (const t of list) { const pr = priceOf(t); if (pr) priceById[t.id] = pr; }
     let legs = [];
     for (const t of list) {
@@ -545,27 +554,30 @@ export function buildSlip(games, band) {
 }
 /** Alle vier Tagesscheine eines Tages. all: bewertete Beine (analyzeAll().all); o: {day, meta(key)}. Rückgabe {day, nGames, nLegs, slips: [{band, slip|null, why}]} */
 export function buildDaySlips(all, o = {}) {
+  if (o.opt === "fb") o = { ...o, sp: "fb" }; if (o.opt === "nfl") { const w = nflWeek(o.day || o.from); o = { ...o, sp: "nfl", from: w.from, to: w.to, week: w.start, day: undefined }; }
+  const per = o.opt === "nfl" ? "in dieser NFL-Woche" : "an diesem Tag"; const what = o.opt === "nfl" ? "NFL-Spiel" : o.opt === "fb" ? "Fußballspiel" : "Spiel";
   const games = slipPool(all, o); const nLegs = games.reduce((a, g) => a + g.legs.length, 0);
   const maxO = games.reduce((a, g) => a * Math.max(...g.legs.map((l) => l.o)), 1);
   const slips = SLIP_BANDS.map((band) => {
-    if (games.length < SLIP.minLegs) return { band, slip: null, why: games.length ? "Nur ein Spiel mit echten Quoten an diesem Tag – für einen Schein braucht es mindestens zwei." : "Keine Spiele mit echten Buchmacherquoten an diesem Tag." };
+    if (games.length < SLIP.minLegs) return { band, slip: null, why: games.length ? `Nur ein ${what} mit echten Quoten ${per} – für einen Schein braucht es mindestens zwei.` : `Keine ${what === "Spiel" ? "Spiele" : what + "e"} mit echten Buchmacherquoten ${per}.` };
     const slip = buildSlip(games, band); if (slip) return { band, slip, why: "" };
     return { band, slip: null, why: maxO < band.lo ? `Selbst mit allen ${games.length} Spielen ist die Quote zu niedrig (höchstens ${maxO.toFixed(2).replace(".", ",")}).` : `Keine Kombination aus ${games.length} Spielen trifft die Quote ${String(band.lo).replace(".", ",")}–${String(band.hi).replace(".", ",")} – lieber kein Schein als ein erzwungener.` };
   });
-  return { day: o.day || null, nGames: games.length, nLegs, slips };
+  return { day: o.day || null, opt: o.opt || "alle", from: o.from || null, to: o.to || null, week: o.week || null, nGames: games.length, nLegs, slips };
 }
 /* ---- Protokoll und Abrechnung der Tagesscheine ---- */
 /** Kompakter Protokolleintrag eines Scheins (für data/slips.json). */
-export function slipRecord(day, slip, nowIso) {
-  return { id: day + "|" + slip.band, day, band: slip.band, at: nowIso, o: r4(slip.o), p: r4(slip.p), ip: slip.ip === null ? null : r4(slip.ip), r: slip.r.k,
+export function slipRecord(day, slip, nowIso, opt = "alle") {
+  return { id: slipId(opt, day, slip.band), ...(opt && opt !== "alle" ? { opt } : {}), day, band: slip.band, at: nowIso, o: r4(slip.o), p: r4(slip.p), ip: slip.ip === null ? null : r4(slip.ip), r: slip.r.k,
     legs: slip.legs.map((l) => ({ k: l.key, sp: l.sp, ts: l.ts, t: l.title, lb: l.label, id: l.id, p: r4(l.p), o: l.o, bk: l.src || "", ip: l.ip > 0 ? r4(l.ip) : null })) };
 }
 /** Protokoll fortschreiben: je Tag und Band ein Schein; gilt als eingefroren, sobald sein erstes Spiel begonnen hat (isStarted(ts)). Nur Tage in builtDays werden neu gesetzt, ältere als keepFrom fliegen raus. built: [{day, slips:[{band, slip|null}]}] */
 export function mergeSlipLog(prev, built, o = {}) {
   const by = new Map((prev || []).map((s) => [s.id, s])); const started = (s) => s.legs.some((l) => o.isStarted(l.ts));
-  for (const d of built) for (const { band, slip } of d.slips) { const id = d.day + "|" + band.id; const ex = by.get(id); if (ex && started(ex)) continue;
-    if (slip) by.set(id, slipRecord(d.day, slip, o.now)); else by.delete(id); }
-  return [...by.values()].filter((s) => !o.keepFrom || s.day >= o.keepFrom).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.band < b.band ? -1 : 1));
+  for (const d of built) for (const { band, slip } of d.slips) { const id = slipId(d.opt, d.day, band.id); const ex = by.get(id); if (ex && started(ex)) continue;
+    if (slip) by.set(id, slipRecord(d.day, slip, o.now, d.opt)); else by.delete(id); }
+  const oo = (s) => SLIP_OPTS.findIndex((x) => x.id === (s.opt || "alle"));
+  return [...by.values()].filter((s) => !o.keepFrom || s.day >= o.keepFrom).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : oo(a) - oo(b) || (a.band < b.band ? -1 : 1)));
 }
 /** Ergebnis eines Beins aus dem Prognose-Log: {st: "open"|"done", y: 1|0|0.5|null}; Verlängerung im Fußball: nur 1X2/DC zählen (90 Min. = Remis), sonst Einsatz zurück. */
 export function legOutcome(pred, id) {
@@ -591,6 +603,7 @@ export function slipReport(slips, preds) {
     if (!n) return { n: 0, open, voided, nAll: rs.length };
     const hit = d.filter((r) => r.res.st === "win").length / n; const pm = d.reduce((a, r) => a + r.p, 0) / n; const ipm = d.every((r) => r.ip > 0) ? d.reduce((a, r) => a + r.ip, 0) / n : null; const pnl = d.reduce((a, r) => a + r.res.pnl, 0);
     return { n, open, voided, nAll: rs.length, hit, pm, ipm, roi: pnl / n, pnl, avgO: d.reduce((a, r) => a + r.o, 0) / n }; };
-  for (const b of SLIP_BANDS) out.byBand[b.id] = agg(rows.filter((r) => r.band === b.id)); out.all = agg(rows);
+  const optOf = (r) => r.opt || "alle"; out.byOpt = {}; for (const op of SLIP_OPTS) { const rs = rows.filter((r) => optOf(r) === op.id); out.byOpt[op.id] = { all: agg(rs) }; for (const b of SLIP_BANDS) out.byOpt[op.id][b.id] = agg(rs.filter((r) => r.band === b.id)); }
+  for (const b of SLIP_BANDS) out.byBand[b.id] = out.byOpt.alle[b.id]; out.all = out.byOpt.alle.all; // byBand/all = Option „Alle“ (wie bis 1.8)
   rows.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.band < b.band ? -1 : 1)); return out;
 }

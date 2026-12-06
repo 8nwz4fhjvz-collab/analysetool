@@ -1,6 +1,6 @@
 // Tippexperte (Oberfläche): Sichere Tipps, Value-Kandidaten, Schein-Assistent (Vorschläge + eigener Schein), Zeugnis.
 // Rechenlogik in expert.js; hier nur Darstellung, Filter und Speichern des eigenen Scheins (Einstellungen auf dem Gerät).
-import * as E from "./expert.js"; import * as M from "./model.js"; import * as C from "./calc.js"; import * as NC from "./nflcmp.js"; import { berlinToUtc } from "./auto.js"; import { dayName } from "./live.js"; import * as XM from "./extra.js"; import * as PL from "./plus.js";
+import * as E from "./expert.js"; import * as M from "./model.js"; import * as C from "./calc.js"; import * as NC from "./nflcmp.js"; import { berlinToUtc } from "./auto.js"; import { dayName } from "./live.js"; import * as XM from "./extra.js"; import * as PL from "./plus.js"; import * as TU from "./tune.js";
 
 export function createExpert(d) {
   const { S, esc, fold, field, sel, seg, pill, toast, render, topRows, header, gTitle, rgHint, datePicker, gameDays, gDay, pickResolved, inPick } = d;
@@ -25,7 +25,7 @@ export function createExpert(d) {
   }
   function fbRanks() { const by = {}; for (const [k, t] of Object.entries(S.model.FB_TM)) (by[t.lg] = by[t.lg] || []).push([k, t]); const out = {};
     for (const arr of Object.values(by)) { const att = arr.slice().sort((x, y) => y[1].a - x[1].a), def = arr.slice().sort((x, y) => x[1].d - y[1].d); att.forEach(([k], i) => { out[k] = { att: i + 1, n: arr.length }; }); def.forEach(([k], i) => { out[k].def = i + 1; }); } return out; }
-  const u = () => S.ui; const ui0 = { exSp: "alle", exOdds: "1.2", exSolid: false, exSort: "sicher", exMini: false, exAll: {}, exN: 20, exG: "", exT: "sieger", exS: "h", exL: "", exO: "", exBand: "safe", exJBand: "alle", zSp: "alle", zBand: "alle", zTier: "alle", zRange: "alle", zHit: "alle", zN: 30 }; for (const k in ui0) if (S.ui[k] === undefined) S.ui[k] = ui0[k];
+  const u = () => S.ui; const ui0 = { exSp: "alle", exOdds: "1.2", exSolid: false, exSort: "sicher", exMini: false, exAll: {}, exN: 20, exG: "", exT: "sieger", exS: "h", exL: "", exO: "", exBand: "safe", exJBand: "alle", exSlipOpt: "alle", zSlipOpt: "alle", zSp: "alle", zBand: "alle", zTier: "alle", zRange: "alle", zHit: "alle", zN: 30 }; for (const k in ui0) if (S.ui[k] === undefined) S.ui[k] = ui0[k];
   const daysOf = () => gameDays();
   const resolved = () => pickResolved(daysOf());
   const inRange = (g) => inPick(gDay(g), resolved()) && (u().exSp === "alle" || g.sp === u().exSp);
@@ -269,16 +269,21 @@ export function createExpert(d) {
       return `<h3 class="xh3">${esc(lab)}</h3><table class="t"><thead><tr><th>vorhergesagt</th><th class="r">n</th><th class="r">Ø vorh.</th><th class="r">getroffen</th></tr></thead><tbody>${b.calib.mix.map((x) => `<tr><td>${Math.round(x.lo * 100)}–${Math.round(x.hi * 100)} %</td><td class="r">${x.n.toLocaleString("de-DE")}</td><td class="r">${P(x.pm, 1)}</td><td class="r">${P(x.hit, 1)}</td></tr>`).join("")}</tbody></table>
       <div class="hint">${b.games.toLocaleString("de-DE")} Spiele, ${b.legs.toLocaleString("de-DE")} bewertete Märkte. Kalibrierfehler gemischt ${P(b.calib.errMix, 1)} gegen reines Modell ${P(b.calib.errPure, 1)}. ${tr ? `Sichere Tipps (solide${b.safe12 ? ", Fair-Quote ab 1,20" : ""}, Testzeitraum): ${tr.test.n.toLocaleString("de-DE")}, getroffen ${P(tr.test.hit, 1)} bei ${P(tr.test.pm, 1)} vorhergesagt.` : ""} ${v ? `Value (Edge ≥ 3 %, echte Quoten): Training ${SG(v.train.roi * 100, 1)} %, Test ${SG(v.test.roi * 100, 1)} % ROI → kein belegter Value.` : ""}${b.bands ? " " + ["mid","high","lotto"].filter((id) => b.bands[id] && b.bands[id].test && b.bands[id].test.n).map((id) => { const x = b.bands[id], B = E.BAND_OF[id]; const tes = x.test, ro = x.testOdds; return `${B.l}: Test n ${tes.n}, getroffen ${P(tes.hit, 1)} bei ${P(tes.pm, 1)} vorhergesagt${ro && ro.n ? ", ROI " + SG(ro.roi * 100, 1) + " % (n " + ro.n + ")" : ""}`; }).join(" · ") + ". Höhere Quoten schwanken stark; ein Vorteil ist nicht belegt." : ""}</div>`; };
     return `<div class="stack">${honest()}<section class="sect"><h2>Zeugnis: echte Tipps (Papierwetten)</h2>${live}${detail}</section>
-    ${slipZeugnis()}<section class="sect"><h2>Zeugnis: Backtest</h2>${bt ? `<div class="hint">Gleiche Bewertungslogik auf vergangenen Spielen (Walk-forward; NFL vereinfacht ohne Wetter/QB/EPA). Stand ${esc(new Date(bt.generatedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }))}.</div>${btSect("fb", "Fußball")}${btSect("nfl", "NFL")}` : `<div class="hint">Backtest-Daten fehlen (data/expert_bt.json).</div>`}</section>${rgHint()}</div>`;
+    ${slipZeugnis()}${tuneSect()}<section class="sect"><h2>Zeugnis: Backtest</h2>${bt ? `<div class="hint">Gleiche Bewertungslogik auf vergangenen Spielen (Walk-forward; NFL vereinfacht ohne Wetter/QB/EPA). Stand ${esc(new Date(bt.generatedAt).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }))}.</div>${btSect("fb", "Fußball")}${btSect("nfl", "NFL")}` : `<div class="hint">Backtest-Daten fehlen (data/expert_bt.json).</div>`}</section>${rgHint()}</div>`;
   }
   /* ---------- Tagesscheine ---------- */
   let slipMemo = null, slipLogP = null;
   const slipDay = () => { const days = daysOf(); const r = resolved(); return r.all ? (days.includes(S.today) ? S.today : days[0] || S.today) : r.day; };
-  function daySlips(day) {
-    const X = data(); if (slipMemo && slipMemo.X === X && slipMemo.day === day) return slipMemo.v;
+  const slipOpt = () => (E.SLIP_OPTS.some((x) => x.id === u().exSlipOpt) ? u().exSlipOpt : "alle");
+  function daySlips(day, opt = slipOpt()) {
+    const X = data(); const dd = opt === "nfl" ? S.today : day; if (slipMemo && slipMemo.X === X && slipMemo.day === dd && slipMemo.opt === opt) return slipMemo.v;
     const meta = (key) => { const r = X.rowOf.get(key); return r ? { ts: r.g.ts, day: gDay(r.g), title: gTitle(r.g), comp: S.model.compName(r.g.comp) } : null; };
-    const v = E.buildDaySlips(X.all, { day, meta }); slipMemo = { X, day, v }; return v;
+    const v = E.buildDaySlips(X.all, { day: dd, meta, opt }); slipMemo = { X, day: dd, opt, v }; return v;
   }
+  /** Zeitraum der NFL-Scheine als Text, z. B. „So 06.12.–Di 08.12.“ (deutsche Zeit; das Montagsspiel beginnt Di früh). */
+  const nflPeriod = (res) => { const ds = [...new Set(res.slips.flatMap((x) => (x.slip ? x.slip.legs.map((l) => String(l.ts).slice(0, 10)) : [])))]; const X = data(); const w = E.nflWeek(S.today);
+    const now = Date.now(); const games = [...X.rowOf.values()].filter((r) => r.g.sp === "nfl" && gDay(r.g) >= w.from && gDay(r.g) <= w.to && berlinToUtc(r.g.ts).getTime() > now).map((r) => gDay(r.g)).sort(); const a = games[0] || ds.sort()[0] || w.from, b = games[games.length - 1] || w.to;
+    return { txt: a === b ? dayName(a) : dayName(a) + "–" + dayName(b), w, n: games.length }; };
   /** Protokoll der Tagesscheine (data/slips.json) erst bei Bedarf laden, mit Zwischenspeicher für offline. */
   function slipLog() {
     if (S.slipLog !== undefined) return S.slipLog;
@@ -287,7 +292,7 @@ export function createExpert(d) {
       render(); })();
     return null;
   }
-  const slipLegHtml = (l) => `<li class="xsl"><div class="xsl-h"><span class="xsl-t">${esc(String(l.ts).slice(11, 16))}</span><b>${esc(l.title)}</b></div>
+  const slipLegHtml = (l) => `<li class="xsl"><div class="xsl-h"><span class="xsl-t">${esc((l.sp === "nfl" && slipOpt() === "nfl" ? dayName(String(l.ts).slice(0, 10)).slice(0, 2) + " " : "") + String(l.ts).slice(11, 16))}</span><b>${esc(l.title)}</b></div>
     <div class="xsl-l">${esc(l.label)}</div><div class="bkrow"><span class="bk bk-ok" data-bk="ok">Buchmacher <b>${D(l.o, 2)}</b>${l.src ? ` <span class="bk-s">(${esc(l.src)})</span>` : ""}</span><span class="hint">Modell ${pc(l.p)} · Markt ${pc(l.ip)}</span></div></li>`;
   function slipCard(x, i) {
     const B = x.band; if (!x.slip) return `<article class="card xslip xslip-none" data-band="${B.id}"><div class="meta"><span>Schein ${i + 1} · ${esc(B.l)}</span><span>kein Schein</span></div><div class="xleg"><b>Kein Schein in diesem Band.</b></div><div class="hint">${esc(x.why)}</div></article>`;
@@ -301,25 +306,39 @@ export function createExpert(d) {
   function viewTag() {
     const X = data(); const day = slipDay(); const days = daysOf(); const counts = {};
     for (const [key, tips] of X.byKey) { const r = X.rowOf.get(key); if (r && tips.some((t) => E.priceOf(t))) { const d = gDay(r.g); counts[d] = (counts[d] || 0) + 1; } }
-    const dp = datePicker({ days, counts, inputId: "x-pdate" }); const res = daySlips(day);
-    return `<div class="stack">${honest()}${dp}
-      <section class="sect"><h2>Tagesscheine · ${esc(day === S.today ? "heute" : dayName(day))}</h2>
+    const opt = slipOpt(); const nfl = opt === "nfl"; const res = daySlips(day, opt); const per = nfl ? nflPeriod(res) : null;
+    const dp = nfl ? `<div class="hint xnflweek"><b>NFL-Woche:</b> ${esc(per.txt)} · ${per.n} Spiel${per.n === 1 ? "" : "e"} noch offen. Zeitraum: alle NFL-Spiele bis einschließlich Montagsspiel (Anstoß Di früh deutscher Zeit); bereits begonnene Spiele fallen weg.</div>` : datePicker({ days, counts, inputId: "x-pdate" });
+    const optSel = `<div class="xslipopt">${seg(E.SLIP_OPTS.map((x) => [x.id, x.l]), opt, "xslipopt", 'aria-label="Scheine aus"')}</div>`;
+    const title = nfl ? "NFL-Scheine · Woche " + per.txt : (opt === "fb" ? "Fußball-Scheine · " : "Tagesscheine · ") + (day === S.today ? "heute" : dayName(day));
+    return `<div class="stack">${honest()}${optSel}${dp}
+      <section class="sect"><h2>${esc(title)}</h2>
       <div class="hint xmethod"><b>Methode:</b> ${esc(E.SLIP_METHOD)}</div>${fold("Genauer: so wird ein Schein gebaut", `<div class="hint">${esc(E.SLIP_DETAIL)}</div>`, { id: "xslipd" })}
-      <div class="hint">${res.nGames} Spiele mit echten Quoten im Rennen, ${res.nLegs} mögliche Beine. Nur Spiele, die noch nicht begonnen haben.</div>
+      <div class="hint">${res.nGames} ${nfl ? "NFL-" : opt === "fb" ? "Fußball" : ""}Spiele mit echten Quoten im Rennen, ${res.nLegs} mögliche Beine. Nur Spiele, die noch nicht begonnen haben.${nfl ? " Je Spiel höchstens ein Bein (Sieger, Spread oder Total)." : ""}</div>
       ${res.slips.map(slipCard).join("")}</section>${rgHint()}</div>`;
   }
+  /** Gelernte Feinabstimmung (js/tune.js): was die Pipeline zuletzt gefittet hat. */
+  function tuneSect() {
+    const t = TU.tune(), src = TU.tuneSrc(); const f = t.fb, n = t.nfl; const pct = (x) => Math.round(x * 100) + " %";
+    const rows = [["Fußball 1X2: Modellanteil", pct(f.w) + " (Rest Marktquote)"], ["Fußball 1X2: Platt-Kalibrierung", f.platt ? "an (Markt leicht zu flach: Favoriten und Remis etwas unterschätzt)" : "aus"], ["Fußball Tore (Über/Unter, beide treffen): Modellanteil", pct(f.wOu) + (f.wOu < 1 ? " – Torerwartung an die Über/Unter-Quote angepasst" : "")],
+      ["NFL Spread: Modellanteil", pct(n.wS)], ["NFL Total: Modellanteil", pct(n.wT)], ["NFL Streuung Sieg / Handicap / Total", D(n.sdW, 1) + " / " + D(n.sdM, 1) + " / " + D(n.sdT, 1) + " Pkt."]];
+    return `<section class="sect"><h2>Feinabstimmung (lernt automatisch)</h2><table class="t"><tbody>${rows.map((r) => `<tr><td>${esc(r[0])}</td><td class="r">${esc(r[1])}</td></tr>`).join("")}</tbody></table>
+      <div class="hint">${src ? `Stand ${esc(src.at ? new Date(src.at).toLocaleDateString("de-DE") : "–")}, gefittet auf ${src.nFb ? src.nFb.toLocaleString("de-DE") : "–"} Fußball- und ${src.nNfl ? src.nNfl.toLocaleString("de-DE") : "–"} NFL-Spielen.` : "Noch keine gelernten Werte geladen – es gelten die Standardwerte."} Die Pipeline fittet diese Werte täglich neu auf allen abgeschlossenen Spielen. Geprüft wurde das Verfahren walk-forward (nur frühere Spiele, Test auf den letzten 40 %): Log-Loss Fußball 1X2 0,9931 → 0,9909, Über/Unter 2,5 0,685 → 0,676, NFL Sieger 0,608 → 0,602. Das heißt: genauer, aber im Kern auf Marktniveau – kein belegter Vorteil gegenüber den Buchmachern.</div></section>`;
+  }
   function slipZeugnis() {
-    const log = slipLog(); const bt = S.auto && S.auto.expertBt;
-    const btRows = (sp, lab) => { const v = bt && bt[sp] && bt[sp].slips && bt[sp].slips["trust" + E.SLIP.trust]; if (!v) return ""; return E.SLIP_BANDS.map((b) => { const a = v[b.id] && v[b.id].all; return a && a.n ? `<tr><td>${esc(lab)} · ${esc(b.l)}</td><td class="r">${a.n}</td><td class="r">${pc(a.hit)}</td><td class="r">${pc(a.pm)}</td><td class="r">${a.ipm ? pc(a.ipm) : "–"}</td><td class="r">${SG(a.roi * 100, 1).replace("-", "−")} %</td></tr>` : ""; }).join(""); };
+    const log = slipLog(); const bt = S.auto && S.auto.expertBt; const zo = E.SLIP_OPTS.some((x) => x.id === u().zSlipOpt) ? u().zSlipOpt : "alle"; const zlab = E.SLIP_OPTS.find((x) => x.id === zo).l;
+    const fmtRoi = (x) => SG(x * 100, 1).replace("-", "−") + " %";
+    const btRow = (v, lab, b) => { const a = v && v[b.id] && v[b.id].all; return a && a.n ? `<tr><td>${esc(lab)} · ${esc(b.l)}</td><td class="r">${a.n}</td><td class="r">${pc(a.hit)}</td><td class="r">${pc(a.pm)}</td><td class="r">${a.ipm ? pc(a.ipm) : "–"}</td><td class="r">${fmtRoi(a.roi)}</td></tr>` : ""; };
+    const btRows = (sp, lab, key = "trust" + E.SLIP.trust) => { const v = bt && bt[sp] && bt[sp].slips && bt[sp].slips[key]; return v ? E.SLIP_BANDS.map((b) => btRow(v, lab, b)).join("") : ""; };
     const head = `<thead><tr><th>Schein</th><th class="r">n</th><th class="r">getroffen</th><th class="r">Modell</th><th class="r">Markt</th><th class="r">ROI</th></tr></thead>`;
     let live = `<div class="hint">Protokoll wird geladen …</div>`;
-    if (log) { const rep = E.slipReport(log, (S.auto && S.auto.predlog) || []);
-      const rows = E.SLIP_BANDS.map((b) => { const a = rep.byBand[b.id]; return `<tr><td>${esc(b.l)}</td><td class="r">${a.n}${a.open ? ` <small>(+${a.open} offen)</small>` : ""}</td><td class="r">${a.n ? pc(a.hit) : "–"}</td><td class="r">${a.n ? pc(a.pm) : "–"}</td><td class="r">${a.n && a.ipm ? pc(a.ipm) : "–"}</td><td class="r">${a.n ? SG(a.roi * 100, 1).replace("-", "−") + " %" : "–"}</td></tr>`; }).join("");
-      const recent = rep.rows.slice(0, 24).map((r) => `<tr><td>${esc(dayName(r.day))}</td><td>${esc(E.SLIP_BAND_OF[r.band].l)}</td><td class="r">${D(r.o, 2)}</td><td class="r">${pc(r.p)}</td><td class="r">${r.res.st === "win" ? "✓ +" + D(r.res.pnl, 2) : r.res.st === "lose" ? "✗ −1,00" : r.res.st === "void" ? "ungültig" : "offen"}</td></tr>`).join("");
-      live = rep.rows.length ? `<table class="t">${head}<tbody>${rows}</tbody></table><div class="hint">Je Tag und Band ein Schein, protokolliert bis zum ersten Anstoß. Getroffen heißt: alle Beine getroffen; ein Bein mit „Einsatz zurück“ zählt als Quote 1,0. ROI bei 1 Einheit je Schein zur echten Gesamtquote. ${rep.all.n < 30 ? "<b>Noch wenige abgerechnete Scheine – erst ab etwa 30 je Band aussagekräftig.</b>" : ""}</div>
-        ${fold("Einzelne Scheine (neueste zuerst)", `<table class="t"><thead><tr><th>Tag</th><th>Band</th><th class="r">Quote</th><th class="r">Modell</th><th class="r">Ergebnis</th></tr></thead><tbody>${recent}</tbody></table>`, { id: "xslipl" })}` : `<div class="hint">Noch keine protokollierten Scheine. Die Pipeline legt sie ab Version 1.8.0 bei jedem Lauf an und rechnet sie nach den Spielen automatisch ab.</div>`; }
-    const btt = btRows("fb", "Fußball") + btRows("nfl", "NFL");
-    return `<section class="sect"><h2>Zeugnis: Tagesscheine</h2>${live}${btt ? `<h3 class="xh3">Backtest der Schein-Methode</h3><table class="t">${head}<tbody>${btt}</tbody></table><div class="hint">Walk-forward auf vergangenen Spieltagen, nur mit Märkten, für die es historische Quoten gibt (Fußball: 1X2 und Über/Unter 2,5; NFL: Sieger, Spread, Total), Eröffnungskurse. Ein ROI unter 0 heißt: die Marge frisst den Vorteil.</div>` : ""}</section>`;
+    if (log) { const rep = E.slipReport(log, (S.auto && S.auto.predlog) || []); const by = rep.byOpt[zo]; const mine = rep.rows.filter((r) => (r.opt || "alle") === zo);
+      const rows = E.SLIP_BANDS.map((b) => { const a = by[b.id]; return `<tr><td>${esc(b.l)}</td><td class="r">${a.n}${a.open ? ` <small>(+${a.open} offen)</small>` : ""}</td><td class="r">${a.n ? pc(a.hit) : "–"}</td><td class="r">${a.n ? pc(a.pm) : "–"}</td><td class="r">${a.n && a.ipm ? pc(a.ipm) : "–"}</td><td class="r">${a.n ? fmtRoi(a.roi) : "–"}</td></tr>`; }).join("");
+      const recent = mine.slice(0, 24).map((r) => `<tr><td>${esc((zo === "nfl" ? "Wo. ab " : "") + dayName(r.day))}</td><td>${esc(E.SLIP_BAND_OF[r.band].l)}</td><td class="r">${D(r.o, 2)}</td><td class="r">${pc(r.p)}</td><td class="r">${r.res.st === "win" ? "✓ +" + D(r.res.pnl, 2) : r.res.st === "lose" ? "✗ −1,00" : r.res.st === "void" ? "ungültig" : "offen"}</td></tr>`).join("");
+      live = mine.length ? `<table class="t">${head}<tbody>${rows}</tbody></table><div class="hint">${zo === "nfl" ? "Je NFL-Woche und Band ein Schein" : "Je Tag und Band ein Schein"} (${esc(zlab)}), protokolliert bis zum Anstoß seines ersten Spiels. Getroffen heißt: alle Beine getroffen; ein Bein mit „Einsatz zurück“ zählt als Quote 1,0. ROI bei 1 Einheit je Schein zur echten Gesamtquote. ${by.all.n < 30 ? "<b>Noch wenige abgerechnete Scheine – erst ab etwa 30 je Band aussagekräftig.</b>" : ""}</div>
+        ${fold("Einzelne Scheine (neueste zuerst)", `<table class="t"><thead><tr><th>${zo === "nfl" ? "Woche" : "Tag"}</th><th>Band</th><th class="r">Quote</th><th class="r">Modell</th><th class="r">Ergebnis</th></tr></thead><tbody>${recent}</tbody></table>`, { id: "xslipl" })}` : `<div class="hint">Noch keine protokollierten Scheine für „${esc(zlab)}“. Die Pipeline legt sie ${zo === "alle" ? "ab Version 1.8.0" : "ab Version 1.9.0"} bei jedem Lauf an und rechnet sie nach den Spielen automatisch ab.</div>`; }
+    const btt = zo === "alle" ? btRows("fb", "Fußball") + btRows("nfl", "NFL") : zo === "fb" ? btRows("fb", "Fußball") : (btRows("nfl", "NFL-Woche", "week" + E.SLIP.trust) || btRows("nfl", "NFL"));
+    const btNote = zo === "nfl" ? "Walk-forward auf vergangenen NFL-Wochen (je Woche ein Schein je Band aus allen Spielen der Woche), Märkte Sieger, Spread und Total mit Schlusskursen." : "Walk-forward auf vergangenen Spieltagen, nur mit Märkten, für die es historische Quoten gibt (Fußball: 1X2 und Über/Unter 2,5; NFL: Sieger, Spread, Total), Eröffnungskurse.";
+    return `<section class="sect"><h2>Zeugnis: Tagesscheine</h2><div class="xslipopt">${seg(E.SLIP_OPTS.map((x) => [x.id, x.l]), zo, "zslipopt", 'aria-label="Zeugnis für"')}</div>${live}${btt ? `<h3 class="xh3">Backtest der Schein-Methode${zo === "alle" ? "" : " · " + esc(zlab)}</h3><table class="t">${head}<tbody>${btt}</tbody></table><div class="hint">${btNote} Ein ROI unter 0 heißt: die Marge frisst den Vorteil.</div>` : ""}</section>`;
   }
   function view(sub) { const body = sub === "tag" ? viewTag() : sub === "spiele" ? viewSpiele() : sub === "value" ? viewValue() : sub === "schein" ? viewSchein() : sub === "zeugnis" ? viewZeugnis() : viewTipps(); return header("Tippexperte", "Sucht in allen anstehenden Spielen die stärksten Beine") + `<div class="stack">${d.subnav()}${body}</div>`; }
   async function act(a, b, v) {
@@ -328,6 +347,7 @@ export function createExpert(d) {
       case "xadd": { const l = { key: b.dataset.k, id: b.dataset.m }; if (!slip().some((x) => x.key === l.key && x.id === l.id)) { slip().push(l); await save(); toast("Zum Schein hinzugefügt (" + slip().length + " Beine)"); } break; }
       case "xshare": { const legs = legsOfSlip().filter((l) => !l.gone); if (!legs.length) return true; const tot = Number(String(S.settings.exTotal || "").replace(",", ".")); const ev = E.slipEval(legs, { totalOdds: tot > 1 ? tot : undefined });
         const text = PL.slipText(legs, ev, gTitle, S.model.fmtTs); await shareSlip(text, v === "img"); return true; }
+      case "xslipopt": U.exSlipOpt = v; break; case "zslipopt": U.zSlipOpt = v; break;
       case "xslipadd": { const res = daySlips(slipDay()); const x = res.slips.find((y) => y.band.id === v); if (!x || !x.slip) return true; let n = 0; for (const l of x.slip.legs) if (!slip().some((q) => q.key === l.key && q.id === l.id)) { slip().push({ key: l.key, id: l.id }); n++; } await save(); toast("Schein übernommen (" + slip().length + " Beine im Schein)"); break; }
       case "xdel": slip().splice(Number(v), 1); await save(); break;
       case "xclear": S.settings.exSlip = []; S.settings.exTotal = ""; await save(); break;

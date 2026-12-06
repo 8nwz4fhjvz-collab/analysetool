@@ -30,6 +30,7 @@
 <link rel="modulepreload" href="js/plus.js">
 <link rel="modulepreload" href="js/expert.js">
 <link rel="modulepreload" href="js/expertui.js">
+<link rel="modulepreload" href="js/tune.js">
 <script>/* Tempo: Datenabrufe starten, bevor die Skripte geladen sind (app.js übernimmt die Antworten). Erst Snapshot und Auto-Daten, dann der Rest, damit die ersten Bytes nicht um Bandbreite konkurrieren. */(function(){var p=window.__pre={};function g(f){return fetch("data/"+f+".json",{cache:"no-cache"}).then(function(r){return r.ok?r.json().then(function(j){return{j:j,stamp:r.headers.get("etag")||r.headers.get("last-modified")||null}}):null}).catch(function(){return null})}
 p.snapshot=g("snapshot");p.auto=g("auto");var first=Promise.all([p.snapshot,p.auto]);["results","learn","predlog","expert_bt","fb_team"].forEach(function(f){p[f]=first.then(function(){return g(f)})})})();</script>
 </head>
